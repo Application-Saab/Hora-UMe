@@ -39,6 +39,7 @@ class EventOut(BaseModel):
     approved_count: int = 0
     duplicate_count: int = 0
     cover_photo_id: str | None = None
+    video_count: int = 0
 
 
 class PhotoOut(BaseModel):
@@ -65,6 +66,7 @@ class PhotoOut(BaseModel):
     edit_intensity: float | None
     review_status: str
     favourite: bool
+    capture: dict | None = None
 
 
 class PhotoDetail(PhotoOut):
@@ -98,3 +100,31 @@ class StyleOut(BaseModel):
 class UploadResult(BaseModel):
     added: list[PhotoOut]
     skipped: list[dict]
+
+
+class VideoOut(BaseModel):
+    id: str
+    event_id: str
+    filename: str
+    size_bytes: int
+    created_at: datetime
+    taken_at: datetime | None
+    status: str
+    status_message: str | None
+    duration: float | None
+    width: int | None
+    height: int | None
+    face_count: int
+    metrics: dict | None
+    capture: dict | None
+
+
+class CalibrationOut(BaseModel):
+    model_key: str
+    label: str
+    samples: int
+    events: int
+    exposure_ev: float
+    warmth: float
+    tint: float
+    saturation: float

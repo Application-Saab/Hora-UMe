@@ -3,6 +3,7 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { VideoStrip } from '../../components/VideoStrip';
 import { PhotoGrid } from '../../components/PhotoGrid';
 import { Button, Card, Chip, Empty, ErrorBanner, Muted, ProgressBar } from '../../components/ui';
 import { api, eventEmoji, imageUrl, Photo, PhotoFilter, Style, UEvent } from '../../lib/api';
@@ -212,6 +213,8 @@ export default function EventScreen() {
           </View>
         </>
       ) : null}
+
+      {ev.video_count ? <VideoStrip eventId={ev.id} refreshKey={ev.video_count} /> : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: space(2) }}>
         {FILTERS.map((f) => (

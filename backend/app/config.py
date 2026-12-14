@@ -13,3 +13,5 @@ WORKERS = int(os.environ.get("UME_WORKERS", str(max(1, (os.cpu_count() or 2) - 1
 MAX_UPLOAD_MB = int(os.environ.get("UME_MAX_UPLOAD_MB", "40"))
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+MAX_VIDEO_MB = int(os.environ.get("UME_MAX_VIDEO_MB", "600"))
+VIDEO_WORKERS = int(os.environ.get("UME_VIDEO_WORKERS", "1"))

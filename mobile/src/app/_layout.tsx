@@ -27,6 +27,7 @@ export default function RootLayout() {
           <Stack.Screen name="event/new" options={{ title: 'New event', presentation: 'modal' }} />
           <Stack.Screen name="event/[id]" options={{ title: '' }} />
           <Stack.Screen name="photo/[id]" options={{ title: '' }} />
+          <Stack.Screen name="video/[id]" options={{ title: 'Video' }} />
         </Stack>
       </ThemeProvider>
     </GestureHandlerRootView>

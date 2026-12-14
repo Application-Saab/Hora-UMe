@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["node"], "noEmit": true },
+  "include": ["./**/*.ts", "../scripts/**/*.ts", "../src/camera/*.ts"],
+  "exclude": []
+}

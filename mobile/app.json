@@ -12,7 +12,8 @@
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "UMe reads the photos you choose so it can pick and edit the best ones.",
         "NSPhotoLibraryAddUsageDescription": "UMe saves your edited photos to your library.",
-        "NSCameraUsageDescription": "UMe uses the camera to capture photos for your events."
+        "NSCameraUsageDescription": "UMe uses the camera to take photos and videos for your events.",
+        "NSMicrophoneUsageDescription": "UMe records sound with the videos you take."
       }
     },
     "android": {
@@ -23,7 +24,11 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.ume.app"
+      "package": "com.ume.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -46,6 +51,16 @@
         {
           "savePhotosPermission": "UMe saves your edited photos to your library.",
           "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-dev-client",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 26
+          },
+          "ios": {}
         }
       ]
     ],
