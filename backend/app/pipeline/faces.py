@@ -144,6 +144,8 @@ def _landmark_faces(lm, bgr: np.ndarray, gray: np.ndarray, roi) -> list[Face]:
         except IndexError:
             yaw = 0.0
         fcrop = gray[int(y0 * H): int(y1 * H), int(x0 * W): int(x1 * W)]
+        if fcrop.size:  # compare faces at one scale: big close-ups have smoother pixels
+            fcrop = cv2.resize(fcrop, (128, max(1, round(128 * fcrop.shape[0] / fcrop.shape[1]))), interpolation=cv2.INTER_AREA)
         faces.append(Face(
             x0, y0, x1 - x0, y1 - y0,
             eyes_open=float(np.clip(1 - blink * 1.15, 0, 1)),

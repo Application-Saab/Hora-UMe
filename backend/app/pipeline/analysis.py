@@ -27,6 +27,7 @@ class Analysis:
     issues: list[str] = field(default_factory=list)
     phash: str = ""
     color_hist: list[float] = field(default_factory=list)
+    center_hist: list[float] = field(default_factory=list)
 
 
 def _gauss(x: float, mu: float, sigma: float) -> float:
@@ -40,7 +41,7 @@ def exposure_metrics(gray: np.ndarray) -> dict:
     clip_lo = float((gray <= 5).mean())
     p5, p95 = np.percentile(g, [5, 95])
     dyn = float(p95 - p5)
-    score = _gauss(mean, 0.48, 0.2) * (1 - min(1.0, clip_hi * 6)) * (1 - min(1.0, clip_lo * 4))
+    score = _gauss(mean, 0.5, 0.22) * (1 - min(1.0, clip_hi * 2.5)) * (1 - min(1.0, clip_lo * 4))
     return {"brightness": mean, "highlights_clipped": clip_hi, "shadows_clipped": clip_lo,
             "dynamic_range": dyn, "exposure": float(np.clip(score, 0, 1))}
 
@@ -159,7 +160,7 @@ def analyze(img: Image.Image) -> Analysis:
     blur_score = float(np.clip((sharpness - 0.45) / 0.35, 0, 1))
     quality = (0.45 * blur_score + 0.30 * exp["exposure"] + 0.10 * (1 - noise)
                + 0.15 * _gauss(contrast, 0.75, 0.35))
-    if fm["faces"]:
+    if fm["faces"] and fm["closed_eye_faces"] < fm["faces"]:
         quality = 0.75 * quality + 0.25 * fm["eyes_open"]
 
     # ---- aesthetics ----------------------------------------------------------
@@ -174,19 +175,28 @@ def analyze(img: Image.Image) -> Analysis:
     # ---- moment / emotional value -------------------------------------------
     if fm["faces"]:
         people = min(1.0, 0.55 + 0.1 * fm["faces"])
-        moment = 0.5 * fm["smile"] + 0.25 * fm["eyes_open"] + 0.25 * people
-        moment *= 1 - 0.5 * fm["closed_eye_faces"] / fm["faces"]
+        # bigger faces = a closer, more personal photo (face width ~15% of frame scores 1.0)
+        prominence = float(np.clip(np.sqrt(fm["largest_face"]) / 0.15, 0, 1))
+        fm["prominence"] = prominence
+        moment = 0.4 * fm["smile"] + 0.2 * fm["eyes_open"] + 0.2 * people + 0.2 * prominence
     else:
-        moment = 0.35  # scenery/details: neutral emotional value
+        moment = 0.25  # scenery, decor, food: useful context, rarely the best memory
+
+    # A "blink" is someone with eyes closed while others have them open. If every
+    # face has closed eyes (a sleeping baby, a prayer) it is likely intentional.
+    closed = fm["closed_eye_faces"] if fm["faces"] else 0
+    blink = 0 < closed < fm["faces"] if fm["faces"] else False
+    if blink:
+        moment *= 1 - 0.5 * closed / fm["faces"]
 
     issues = []
     if blur_score < 0.25:
         issues.append("blurry")
     if exp["brightness"] < 0.18 or exp["shadows_clipped"] > 0.25:
         issues.append("too_dark")
-    if exp["brightness"] > 0.85 or exp["highlights_clipped"] > 0.12:
+    if exp["brightness"] > 0.85 or exp["highlights_clipped"] > 0.3:
         issues.append("overexposed")
-    if fm["faces"] and fm["closed_eye_faces"]:
+    if blink:
         issues.append("eyes_closed")
     if noise > 0.6:
         issues.append("noisy")
@@ -194,12 +204,13 @@ def analyze(img: Image.Image) -> Analysis:
     overall = 0.45 * quality + 0.30 * aesthetic + 0.25 * moment
     if "blurry" in issues:
         overall *= 0.6
-    if "eyes_closed" in issues:
-        overall *= 1 - 0.35 * fm["closed_eye_faces"] / fm["faces"]
+    if blink:
+        overall *= 1 - 0.35 * closed / fm["faces"]
 
     m = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in m.items()}
     return Analysis(
         metrics=m, faces=faces, quality=round(float(quality), 4), aesthetic=round(float(aesthetic), 4),
         moment=round(float(moment), 4), overall=round(float(np.clip(overall, 0, 1)), 4), issues=issues,
         phash=str(imagehash.phash(img, hash_size=8)), color_hist=color_histogram(bgr),
+        center_hist=color_histogram(bgr[bgr.shape[0] // 4: 3 * bgr.shape[0] // 4, bgr.shape[1] // 4: 3 * bgr.shape[1] // 4]),
     )

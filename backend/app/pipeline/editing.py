@@ -126,10 +126,13 @@ def auto_white_balance(lab: np.ndarray, strength: float = 0.5) -> np.ndarray:
 
 
 def auto_exposure(L: np.ndarray, shift: float) -> np.ndarray:
+    """Correct exposure only when the photo is clearly dark or bright; well-exposed
+    (e.g. professional) photos are left alone apart from the style's own shift."""
     l = L / 255.0
-    med = float(np.median(l))
-    target = float(np.clip(0.48 + shift, 0.3, 0.65))
-    med = float(np.clip(med, 0.05, 0.95))
+    med = float(np.clip(np.median(l), 0.05, 0.95))
+    lo, hi = 0.4, 0.62
+    target = med if lo <= med <= hi else med + 0.65 * ((lo if med < lo else hi) - med)
+    target = float(np.clip(target + shift, 0.25, 0.7))
     gamma = np.clip(np.log(target) / np.log(med), 0.6, 1.6)
     return np.power(l, gamma) * 255.0
 

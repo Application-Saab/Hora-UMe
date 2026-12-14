@@ -18,6 +18,7 @@ class Item:
     faces: int
     issues: list[str]
     metrics: dict
+    center_hist: list[float] | None = None  # colours of the middle of the frame (the subject)
 
 
 def phash_distance(a: str, b: str) -> int:
@@ -43,12 +44,18 @@ def group_duplicates(items: list[Item]) -> dict[str, int]:
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             d = bin(hashes[i] ^ hashes[j]).count("1")
-            if d > 20:
+            if d > 34:
                 continue
             ti, tj = items[i].taken_at, items[j].taken_at
-            close_in_time = ti is not None and tj is not None and abs((ti - tj).total_seconds()) <= 20
+            dt = abs((ti - tj).total_seconds()) if ti is not None and tj is not None else None
             sim = float(np.minimum(hists[i], hists[j]).sum())
-            if d <= 8 or (d <= 14 and sim >= 0.8) or (close_in_time and d <= 20 and sim >= 0.85):
+            same_people = abs(items[i].faces - items[j].faces) <= (1 if max(items[i].faces, items[j].faces) >= 4 else 0)
+            # Burst / pose series: same scene, same people, seconds apart. Small reframing
+            # moves the perceptual hash a lot, so rely on time + colour + face count here.
+            ci, cj = items[i].center_hist, items[j].center_hist
+            same_subject = bool(ci) and bool(cj) and hist_similarity(ci, cj) >= 0.85
+            burst = dt is not None and dt <= 30 and sim >= 0.82 and d <= 34 and same_people and same_subject
+            if d <= 8 or (d <= 14 and sim >= 0.8) or (dt is not None and dt <= 20 and d <= 20 and sim >= 0.85) or burst:
                 parent[find(i)] = find(j)
     roots: dict[int, int] = {}
     return {it.id: roots.setdefault(find(i), len(roots)) for i, it in enumerate(items)}
@@ -77,6 +84,13 @@ def assign_moments(items: list[Item], gap_minutes: float = 8.0) -> dict[str, int
 def default_target(n: int) -> int:
     """About 1 in 6 photos (the PRD's 50-of-300), at least 5 when available."""
     return min(n, max(5, round(n / 6)))
+
+
+def _similarity(a: Item, b: Item) -> float:
+    g = hist_similarity(a.hist, b.hist)
+    if a.center_hist and b.center_hist:
+        return 0.4 * g + 0.6 * hist_similarity(a.center_hist, b.center_hist)
+    return g
 
 
 def _face_bucket(n: int) -> int:
@@ -129,12 +143,19 @@ def select_best(items: list[Item], dup_groups: dict[str, int], moments: dict[str
     covered_moments: set[int] = set()
     bucket_counts = [0, 0, 0, 0]
     pool = list(candidates)
+    with_faces = sum(1 for it in reps if it.faces)
+    no_face_cap = max(2, round(0.1 * target)) if with_faces >= 0.5 * len(reps) else target
     while pool and len(selected) < target:
+        if sum(1 for s in selected if not s.faces) >= no_face_cap:
+            pool = [it for it in pool if it.faces]
+            if not pool:
+                break
         best, best_val = None, -1e9
         for it in pool:
             val = it.overall
             if selected:
-                val -= 0.25 * max(hist_similarity(it.hist, s.hist) for s in selected)
+                # only near-repeats are penalised; a shared backdrop alone is fine
+                val -= 0.6 * max(0.0, max(_similarity(it, s) for s in selected) - 0.75)
             if moments.get(it.id) not in covered_moments:
                 val += 0.08
             b = _face_bucket(it.faces)

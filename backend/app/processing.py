@@ -56,7 +56,8 @@ def process_event(event_id: str) -> None:
                     done += 1
                     continue
                 p = by_id[pid]
-                p.metrics = {**a.metrics, "faces_detail": [f.dict() for f in a.faces], "hist": a.color_hist}
+                p.metrics = {**a.metrics, "faces_detail": [f.dict() for f in a.faces], "hist": a.color_hist,
+                             "center_hist": a.center_hist}
                 p.quality_score, p.aesthetic_score, p.moment_score = a.quality, a.aesthetic, a.moment
                 p.overall_score, p.issues, p.phash = a.overall, a.issues, a.phash
                 p.face_count = len(a.faces)
@@ -92,7 +93,7 @@ def select_for_event(db, event: Event) -> None:
     items = [
         Item(id=p.id, phash=p.phash, hist=(p.metrics or {}).get("hist", []), taken_at=p.taken_at,
              order=i, overall=p.overall_score or 0.0, faces=p.face_count, issues=p.issues or [],
-             metrics=p.metrics or {})
+             metrics=p.metrics or {}, center_hist=(p.metrics or {}).get("center_hist"))
         for i, p in enumerate(photos)
     ]
     groups = group_duplicates(items)

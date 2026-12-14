@@ -284,7 +284,7 @@ def get_photo(photo_id: str, db: Session = Depends(get_db)):
     p = _photo_or_404(db, photo_id)
     out = PhotoDetail.model_validate(p, from_attributes=True)
     if out.metrics:
-        out.metrics = {k: v for k, v in out.metrics.items() if k != "hist"}
+        out.metrics = {k: v for k, v in out.metrics.items() if k not in ("hist", "center_hist")}
     return out
 
 
