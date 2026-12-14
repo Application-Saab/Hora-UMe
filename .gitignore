@@ -1,0 +1,17 @@
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+backend/data/
+backend/models/
+# expo / node
+node_modules/
+mobile/dist/
+mobile/.expo/
+mobile/web-build/
+mobile/ios/
+mobile/android/
+*.log
+.env
+.DS_Store

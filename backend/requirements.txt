@@ -1,0 +1,11 @@
+fastapi==0.168.0
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
+SQLAlchemy==2.1.10
+psycopg[binary]>=3.2
+opencv-python-headless==5.1.0.95
+numpy==2.5.5
+pillow==13.0.0
+pillow-heif>=1.0
+ImageHash==5.0.3
+mediapipe==1.4.0

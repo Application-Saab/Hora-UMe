@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ume
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ume-local-only}
+      POSTGRES_DB: ume
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ume"]
+      interval: 5s
+      retries: 10
+  api:
+    build: ./backend
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql+psycopg://ume:${POSTGRES_PASSWORD:-ume-local-only}@db:5432/ume
+      UME_API_KEY: ${UME_API_KEY:-}
+    volumes: [photos:/data]
+    ports: ["8000:8000"]
+volumes:
+  pgdata:
+  photos:

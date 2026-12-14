@@ -1,0 +1,58 @@
+{
+  "expo": {
+    "name": "UMe",
+    "slug": "ume",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ume.app",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "UMe reads the photos you choose so it can pick and edit the best ones.",
+        "NSPhotoLibraryAddUsageDescription": "UMe saves your edited photos to your library.",
+        "NSCameraUsageDescription": "UMe uses the camera to capture photos for your events."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0E0D14",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.ume.app"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sharing",
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "UMe reads the photos you choose so it can pick and edit the best ones.",
+          "cameraPermission": "UMe uses the camera to capture photos for your events."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "UMe saves your edited photos to your library.",
+          "isAccessMediaLocationEnabled": false
+        }
+      ]
+    ],
+    "scheme": "ume",
+    "backgroundColor": "#0E0D14",
+    "experiments": {
+      "typedRoutes": false
+    }
+  }
+}
