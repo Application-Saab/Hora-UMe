@@ -32,14 +32,14 @@ no per-photo paid API cost.
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-./download_models.sh            # ~4 MB of open-source models
+python download_models.py       # ~4 MB of open-source models
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 pytest -q                       # tests
 ```
 
 Linux servers need `libegl1 libgles2` for MediaPipe (`apt-get install libegl1 libgles2`).
 
-Production deployment (HTTPS server + Android APK): see [DEPLOY.md](DEPLOY.md).
+Running on Windows without Docker, production deployment (HTTPS server + Android APK): see [DEPLOY.md](DEPLOY.md).
 
 Or locally with Docker (PostgreSQL + API):
 

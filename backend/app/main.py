@@ -7,7 +7,7 @@ import logging
 import os
 import zipfile
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -28,10 +28,10 @@ Base.metadata.create_all(engine)
 API_KEY = os.environ.get("UME_API_KEY")
 
 
-def require_key(authorization: str | None = Header(default=None), key: str | None = Query(default=None)):
+def require_key(request: Request, authorization: str | None = Header(default=None), key: str | None = Query(default=None)):
     """Optional shared-key protection for a deployed prototype (accounts arrive in Phase 3).
     Image URLs may pass ?key= so <Image> components can load them."""
-    if not API_KEY:
+    if not API_KEY or request.url.path == "/health":
         return
     token = (authorization or "").removeprefix("Bearer ").strip() or key
     if token != API_KEY:
@@ -94,7 +94,7 @@ def _render(p: Photo, style: str, intensity: float, max_side: int | None) -> byt
 
 
 # ---------------------------------------------------------------- meta
-@app.get("/health", dependencies=[])
+@app.get("/health")
 def health():
     return {"ok": True}
 

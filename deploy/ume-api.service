@@ -1,0 +1,19 @@
+# systemd unit for the UMe API (no Docker).
+# Install: sudo cp deploy/ume-api.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#          sudo systemctl enable --now ume-api
+[Unit]
+Description=UMe API
+After=network.target
+
+[Service]
+User=ume
+Group=ume
+WorkingDirectory=/opt/ume/backend
+EnvironmentFile=/etc/ume/ume.env
+# One process only: event processing runs in background threads inside it.
+ExecStart=/opt/ume/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

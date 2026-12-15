@@ -97,3 +97,12 @@ def test_styles_and_validation():
     assert client.post("/events", json={"name": "x", "default_style": "bad"}).status_code == 422
     eid = client.post("/events", json={"name": "Empty"}).json()["id"]
     assert client.post(f"/events/{eid}/process").status_code == 400
+
+
+def test_api_key_protects_everything_but_health(monkeypatch):
+    import app.main as m
+    monkeypatch.setattr(m, "API_KEY", "secret")
+    assert client.get("/health").status_code == 200
+    assert client.get("/styles").status_code == 401
+    assert client.get("/styles", headers={"Authorization": "Bearer secret"}).status_code == 200
+    assert client.get("/styles?key=secret").status_code == 200

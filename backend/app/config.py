@@ -5,7 +5,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("UME_DATA_DIR", BASE_DIR / "data"))
 MODELS_DIR = Path(os.environ.get("UME_MODELS_DIR", BASE_DIR / "models"))
-DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DATA_DIR / 'ume.db'}")
+DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{(DATA_DIR / 'ume.db').as_posix()}")
 ANALYSIS_MAX_SIDE = int(os.environ.get("UME_ANALYSIS_MAX_SIDE", "1024"))
 PREVIEW_MAX_SIDE = int(os.environ.get("UME_PREVIEW_MAX_SIDE", "1600"))
 THUMB_MAX_SIDE = int(os.environ.get("UME_THUMB_MAX_SIDE", "480"))
