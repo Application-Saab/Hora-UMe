@@ -39,7 +39,9 @@ pytest -q                       # tests
 
 Linux servers need `libegl1 libgles2` for MediaPipe (`apt-get install libegl1 libgles2`).
 
-Or with Docker (PostgreSQL + API):
+Production deployment (HTTPS server + Android APK): see [DEPLOY.md](DEPLOY.md).
+
+Or locally with Docker (PostgreSQL + API):
 
 ```bash
 UME_API_KEY=choose-a-secret docker compose up --build
