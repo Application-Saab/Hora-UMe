@@ -35,6 +35,9 @@ class Event(Base):
     photos: Mapped[list["Photo"]] = relationship(
         back_populates="event", cascade="all, delete-orphan", order_by="Photo.created_at"
     )
+    videos: Mapped[list["Video"]] = relationship(
+        back_populates="event", cascade="all, delete-orphan", order_by="Video.created_at"
+    )
 
 
 class Photo(Base):
@@ -70,5 +73,29 @@ class Photo(Base):
     edit_intensity: Mapped[float | None] = mapped_column(Float, nullable=True)
     review_status: Mapped[str] = mapped_column(String(20), default="pending")  # pending|approved|rejected
     favourite: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set for photos taken with the UMe camera: phone, scene, settings and look used (Phase 4).
+    capture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     event: Mapped[Event] = relationship(back_populates="photos")
+
+
+class Video(Base):
+    __tablename__ = "videos"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    event_id: Mapped[str] = mapped_column(ForeignKey("events.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued|processing|done|error
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration: Mapped[float | None] = mapped_column(Float, nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    face_count: Mapped[int] = mapped_column(Integer, default=0)
+    metrics: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    capture: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    event: Mapped[Event] = relationship(back_populates="videos")

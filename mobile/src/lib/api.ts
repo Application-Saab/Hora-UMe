@@ -20,6 +20,7 @@ export interface UEvent {
   approved_count: number;
   duplicate_count: number;
   cover_photo_id: string | null;
+  video_count?: number;
 }
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected';
@@ -49,6 +50,52 @@ export interface Photo {
   review_status: ReviewStatus;
   favourite: boolean;
   metrics?: Record<string, unknown> | null;
+  capture?: Record<string, unknown> | null;
+}
+
+export type VideoStatus = 'queued' | 'processing' | 'done' | 'error';
+
+export interface Video {
+  id: string;
+  event_id: string;
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+  taken_at: string | null;
+  status: VideoStatus;
+  status_message: string | null;
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  face_count: number;
+  metrics: {
+    stabilised?: boolean;
+    shake_before?: number;
+    shake_after?: number;
+    flicker_before?: number;
+    flicker_after?: number;
+    thumbnail_time?: number;
+    faces?: { max_faces: number; seconds_with_faces: number; first_face_at: number | null };
+  } | null;
+}
+
+/** Per-phone correction learned by the server (see backend/app/calibration.py). */
+export interface CameraCalibration {
+  model_key: string;
+  label: string;
+  samples: number;
+  events: number;
+  exposure_ev: number;
+  warmth: number;
+  tint: number;
+  saturation: number;
+}
+
+/** A file on the phone to upload: a captured photo, burst frame or video. */
+export interface CapturedFile {
+  uri: string;
+  name: string;
+  mimeType: string;
 }
 
 export interface Style {
@@ -175,6 +222,34 @@ export const api = {
   setBest: (id: string, is_best: boolean) => request<Photo>(`/photos/${id}/selection`, json('PUT', { is_best })),
   favourite: (id: string, value: boolean) => request<Photo>(`/photos/${id}/favourite?value=${value}`, { method: 'PUT' }),
   deletePhoto: (id: string) => request<void>(`/photos/${id}`, { method: 'DELETE' }),
+
+  videos: (eventId: string) => request<Video[]>(`/events/${eventId}/videos`),
+  video: (id: string) => request<Video>(`/videos/${id}`),
+  deleteVideo: (id: string) => request<void>(`/videos/${id}`, { method: 'DELETE' }),
+  cameraProfiles: () => request<CameraCalibration[]>('/camera/profiles'),
+
+  /** One UMe-camera photo with its capture description (phone, scene, settings, look). */
+  async uploadCapture(eventId: string, file: CapturedFile, capture: object) {
+    const form = new FormData();
+    form.append('files', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
+    form.append('capture', JSON.stringify(capture));
+    return request<{ added: Photo[]; skipped: { filename: string; reason: string }[] }>(`/events/${eventId}/photos`, { method: 'POST', body: form });
+  },
+
+  /** Night shot: the burst frames are merged on the server into one photo. */
+  async uploadBurst(eventId: string, frames: CapturedFile[], capture: object) {
+    const form = new FormData();
+    for (const f of frames) form.append('files', { uri: f.uri, name: f.name, type: f.mimeType } as unknown as Blob);
+    form.append('capture', JSON.stringify(capture));
+    return request<Photo>(`/events/${eventId}/bursts`, { method: 'POST', body: form });
+  },
+
+  async uploadVideo(eventId: string, file: CapturedFile, capture: object) {
+    const form = new FormData();
+    form.append('file', { uri: file.uri, name: file.name, type: file.mimeType } as unknown as Blob);
+    form.append('capture', JSON.stringify(capture));
+    return request<Video>(`/events/${eventId}/videos`, { method: 'POST', body: form });
+  },
 
   /** Upload in small batches so large events don't time out. */
   async upload(eventId: string, assets: UploadAsset[], onProgress?: (done: number, total: number) => void) {

@@ -53,3 +53,8 @@ def thumb_key(event_id: str, photo_id: str) -> str:
 
 def edit_cache_key(event_id: str, photo_id: str, style: str, intensity: float, size: str) -> str:
     return f"events/{event_id}/edits/{photo_id}_{style}_{round(intensity * 100)}_{size}.jpg"
+
+
+def video_key(event_id: str, video_id: str, kind: str) -> str:
+    """kind: 'original', 'processed.mp4' or 'thumb.jpg'."""
+    return f"events/{event_id}/videos/{video_id}/{kind}"

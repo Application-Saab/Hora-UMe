@@ -31,3 +31,20 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_columns() -> None:
+    """Tiny forward-only migration for columns added after a database was created
+    (create_all only creates missing tables). Safe to run on every start."""
+    from sqlalchemy import inspect, text
+
+    wanted = {"photos": {"capture": "JSON"}}
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, cols in wanted.items():
+            if not insp.has_table(table):
+                continue
+            have = {c["name"] for c in insp.get_columns(table)}
+            for name, sqltype in cols.items():
+                if name not in have:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {sqltype}"))

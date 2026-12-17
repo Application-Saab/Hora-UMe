@@ -1,5 +1,5 @@
 import Tabs from 'expo-router/js-tabs';
-import { ColorValue, Text } from 'react-native';
+import { ColorValue, Platform, Text } from 'react-native';
 
 import { colors } from '../../lib/theme';
 
@@ -19,7 +19,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="index" options={{ title: 'Events', tabBarIcon: icon('◎') }} />
       <Tabs.Screen name="memories" options={{ title: 'Memories', tabBarIcon: icon('✦') }} />
-      <Tabs.Screen name="camera" options={{ title: 'Capture', tabBarIcon: icon('◉') }} />
+      <Tabs.Screen name="camera" options={{ title: 'Capture', tabBarIcon: icon('◉'), headerShown: Platform.OS === 'web' }} />
       <Tabs.Screen name="settings" options={{ title: 'Profile', tabBarIcon: icon('☰') }} />
     </Tabs>
   );

@@ -7,23 +7,27 @@ import logging
 import os
 import zipfile
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import imageio, processing
-from .config import MAX_UPLOAD_MB, PREVIEW_MAX_SIDE, THUMB_MAX_SIDE
-from .db import Base, engine, get_db
-from .models import Event, Photo
+from . import calibration, capture as capture_mod, imageio, processing, videos
+from .config import MAX_UPLOAD_MB, MAX_VIDEO_MB, PREVIEW_MAX_SIDE, THUMB_MAX_SIDE
+from .db import Base, engine, ensure_columns, get_db
+from .models import Event, Photo, Video
 from .pipeline.editing import STYLES, edit
-from .schemas import (EVENT_TYPES, BulkReviewRequest, EditRequest, EventCreate, EventOut, EventUpdate,
-                      PhotoDetail, PhotoOut, ReviewRequest, SelectionChange, StyleOut, UploadResult)
-from .storage import edit_cache_key, original_key, storage, thumb_key
+from .pipeline.look import LOOK_VERSION
+from .schemas import (EVENT_TYPES, BulkReviewRequest, CalibrationOut, EditRequest, EventCreate, EventOut,
+                      EventUpdate, PhotoDetail, PhotoOut, ReviewRequest, SelectionChange, StyleOut, UploadResult,
+                      VideoOut)
+from .storage import edit_cache_key, original_key, storage, thumb_key, video_key
 
 logging.basicConfig(level=logging.INFO)
 Base.metadata.create_all(engine)
+ensure_columns()
+videos.resume_pending()
 
 API_KEY = os.environ.get("UME_API_KEY")
 
@@ -71,6 +75,7 @@ def _event_out(ev: Event) -> EventOut:
         status_message=ev.status_message, photo_count=len(photos), best_count=len(best),
         approved_count=sum(p.review_status == "approved" for p in best),
         duplicate_count=sum(p.duplicate_of is not None for p in photos), cover_photo_id=cover,
+        video_count=len(ev.videos),
     )
 
 
@@ -155,11 +160,32 @@ def delete_event(event_id: str, db: Session = Depends(get_db)):
     return Response(status_code=204)
 
 
+def _parse_capture(raw: str | None) -> dict | None:
+    try:
+        return capture_mod.parse_capture(raw)
+    except capture_mod.CaptureError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _store_photo(db: Session, ev: Event, name: str, data: bytes, digest: str, img, cap: dict | None) -> Photo:
+    taken = capture_mod.captured_at(cap) or imageio.capture_time(data)
+    p = Photo(event_id=ev.id, filename=name[:255], sha256=digest, width=img.width, height=img.height,
+              taken_at=taken, capture=cap)
+    db.add(p)
+    db.flush()
+    storage.put(original_key(ev.id, p.id), data)
+    storage.put(thumb_key(ev.id, p.id), imageio.jpeg_bytes(imageio.fit(img, THUMB_MAX_SIDE), 85))
+    return p
+
+
 @app.post("/events/{event_id}/photos", response_model=UploadResult, status_code=201)
-async def upload_photos(event_id: str, files: list[UploadFile] = File(...), db: Session = Depends(get_db)):
+async def upload_photos(event_id: str, files: list[UploadFile] = File(...), capture: str | None = Form(None),
+                        db: Session = Depends(get_db)):
+    """Upload photos. `capture` (optional JSON) describes UMe-camera shots: phone, scene, settings, look."""
     ev = _event_or_404(db, event_id)
     if processing.is_running(event_id):
         raise HTTPException(409, "event is being processed; upload again when it finishes")
+    cap = _parse_capture(capture)
     known = {p.sha256 for p in ev.photos}
     added, skipped = [], []
     for f in files:
@@ -173,16 +199,11 @@ async def upload_photos(event_id: str, files: list[UploadFile] = File(...), db: 
             skipped.append({"filename": name, "reason": "exact duplicate already uploaded"})
             continue
         try:
-            img = imageio.open_image(data)
+            data, file_cap, img = capture_mod.finish_photo(data, cap)
         except Exception:
             skipped.append({"filename": name, "reason": "not a supported image"})
             continue
-        p = Photo(event_id=ev.id, filename=name[:255], sha256=digest, width=img.width, height=img.height,
-                  taken_at=imageio.capture_time(data))
-        db.add(p)
-        db.flush()
-        storage.put(original_key(ev.id, p.id), data)
-        storage.put(thumb_key(ev.id, p.id), imageio.jpeg_bytes(imageio.fit(img, THUMB_MAX_SIDE), 85))
+        p = _store_photo(db, ev, name, data, digest, img, file_cap)
         known.add(digest)
         added.append(p)
     if added:
@@ -190,6 +211,37 @@ async def upload_photos(event_id: str, files: list[UploadFile] = File(...), db: 
         ev.status_message = f"{len(added)} new photo(s) waiting to be processed"
     db.commit()
     return UploadResult(added=[PhotoOut.model_validate(p, from_attributes=True) for p in added], skipped=skipped)
+
+
+@app.post("/events/{event_id}/bursts", response_model=PhotoOut, status_code=201)
+async def upload_burst(event_id: str, files: list[UploadFile] = File(...), capture: str | None = Form(None),
+                       db: Session = Depends(get_db)):
+    """Night shot: 2-8 frames from one press of the shutter, merged into one clean photo."""
+    ev = _event_or_404(db, event_id)
+    if processing.is_running(event_id):
+        raise HTTPException(409, "event is being processed; upload again when it finishes")
+    if not 2 <= len(files) <= 8:
+        raise HTTPException(422, "a burst needs 2 to 8 frames")
+    cap = _parse_capture(capture) or {}
+    frames = []
+    for f in files:
+        data = await f.read()
+        if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
+            raise HTTPException(413, f"frame larger than {MAX_UPLOAD_MB} MB")
+        frames.append(data)
+    digest = hashlib.sha256(b"".join(hashlib.sha256(fr).digest() for fr in frames)).hexdigest()
+    if any(p.sha256 == digest for p in ev.photos):
+        raise HTTPException(409, "this burst was already uploaded")
+    try:
+        data, cap, img = capture_mod.merge_night(frames, cap)
+    except Exception as exc:
+        raise HTTPException(422, f"could not merge the burst: {exc}") from exc
+    name = (files[0].filename or "night.jpg").rsplit(".", 1)[0] + "_night.jpg"
+    p = _store_photo(db, ev, name, data, digest, img, cap)
+    ev.status = "ready"
+    ev.status_message = "New photos waiting to be processed"
+    db.commit()
+    return PhotoOut.model_validate(p, from_attributes=True)
 
 
 @app.post("/events/{event_id}/process", response_model=EventOut, status_code=202)
@@ -276,6 +328,125 @@ def export_event(event_id: str, ids: str | None = None, edited: bool = True, db:
     safe = "".join(c if c.isalnum() else "_" for c in ev.name)[:60] or "event"
     return Response(buf.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="UMe_{safe}.zip"'})
+
+
+# ---------------------------------------------------------------- videos (Phase 4)
+def _video_or_404(db: Session, video_id: str) -> Video:
+    v = db.get(Video, video_id)
+    if v is None:
+        raise HTTPException(404, "video not found")
+    return v
+
+
+def _video_out(v: Video) -> VideoOut:
+    out = VideoOut.model_validate(v, from_attributes=True)
+    if videos.is_active(v.id) and out.status == "queued":
+        out.status = "processing"
+    return out
+
+
+@app.post("/events/{event_id}/videos", response_model=VideoOut, status_code=201)
+async def upload_video(event_id: str, file: UploadFile = File(...), capture: str | None = Form(None),
+                       db: Session = Depends(get_db)):
+    ev = _event_or_404(db, event_id)
+    cap = _parse_capture(capture)
+    v = Video(event_id=ev.id, filename=(file.filename or "video.mp4")[:255], sha256="", capture=cap,
+              taken_at=capture_mod.captured_at(cap))
+    db.add(v)
+    db.flush()
+    dest = storage.path(video_key(ev.id, v.id, "original"))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256()
+    size = 0
+    limit = MAX_VIDEO_MB * 1024 * 1024
+    with open(dest, "wb") as out:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                out.close()
+                storage.delete_prefix(f"events/{ev.id}/videos/{v.id}")
+                db.rollback()
+                raise HTTPException(413, f"video larger than {MAX_VIDEO_MB} MB")
+            h.update(chunk)
+            out.write(chunk)
+    digest = h.hexdigest()
+    if any(o.sha256 == digest for o in ev.videos if o.id != v.id):
+        storage.delete_prefix(f"events/{ev.id}/videos/{v.id}")
+        db.rollback()
+        raise HTTPException(409, "this video was already uploaded")
+    v.sha256, v.size_bytes = digest, size
+    v.status, v.status_message = "queued", "Waiting to be processed"
+    db.commit()
+    videos.start(v.id)
+    return _video_out(v)
+
+
+@app.get("/events/{event_id}/videos", response_model=list[VideoOut])
+def list_videos(event_id: str, db: Session = Depends(get_db)):
+    return [_video_out(v) for v in _event_or_404(db, event_id).videos]
+
+
+@app.get("/videos/{video_id}", response_model=VideoOut)
+def get_video(video_id: str, db: Session = Depends(get_db)):
+    return _video_out(_video_or_404(db, video_id))
+
+
+@app.get("/videos/{video_id}/thumb")
+def video_thumb(video_id: str, db: Session = Depends(get_db)):
+    v = _video_or_404(db, video_id)
+    key = video_key(v.event_id, v.id, "thumb.jpg")
+    if not storage.exists(key):
+        raise HTTPException(404, "thumbnail not ready yet")
+    return Response(storage.get(key), media_type="image/jpeg", headers=IMAGE_HEADERS)
+
+
+@app.get("/videos/{video_id}/file")
+def video_file(video_id: str, version: str = Query("processed", pattern="^(processed|original)$"),
+               db: Session = Depends(get_db)):
+    """Streams the video (supports range requests, so players can seek)."""
+    v = _video_or_404(db, video_id)
+    key = video_key(v.event_id, v.id, "processed.mp4" if version == "processed" else "original")
+    if not storage.exists(key):
+        if version == "processed":
+            key = video_key(v.event_id, v.id, "original")
+        if not storage.exists(key):
+            raise HTTPException(404, "video file missing")
+    base = os.path.splitext(os.path.basename(v.filename))[0][:80] or v.id
+    return FileResponse(storage.path(key), media_type="video/mp4",
+                        filename=f"{base}{'_UMe' if version == 'processed' else ''}.mp4")
+
+
+@app.post("/videos/{video_id}/process", response_model=VideoOut, status_code=202)
+def reprocess_video(video_id: str, db: Session = Depends(get_db)):
+    v = _video_or_404(db, video_id)
+    v.status, v.status_message = "queued", "Waiting to be processed"
+    db.commit()
+    videos.start(v.id)
+    return _video_out(v)
+
+
+@app.delete("/videos/{video_id}", status_code=204)
+def delete_video(video_id: str, db: Session = Depends(get_db)):
+    v = _video_or_404(db, video_id)
+    if videos.is_active(v.id):
+        raise HTTPException(409, "video is being processed; try again in a moment")
+    ev_id = v.event_id
+    db.delete(v)
+    db.commit()
+    storage.delete_prefix(f"events/{ev_id}/videos/{video_id}")
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- camera (Phase 4)
+@app.get("/camera/profiles", response_model=list[CalibrationOut])
+def camera_profiles(db: Session = Depends(get_db)):
+    """Per-phone corrections learned from events where several phones shot together."""
+    return calibration.compute(db)
+
+
+@app.get("/camera/look")
+def camera_look():
+    return {"version": LOOK_VERSION}
 
 
 # ---------------------------------------------------------------- photos

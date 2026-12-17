@@ -24,6 +24,33 @@ no per-photo paid API cost.
 | Human review | Before/after wipe and press-to-compare, approve/reject, per-photo style and intensity, add/remove from best picks, favourites |
 | Export | Full-resolution edited photos as a ZIP (share sheet on phones), or save a single photo to the phone's library |
 
+## Phase 4: UMe Camera
+
+The **Capture** tab is now UMe's own camera (photo, portrait, night and video), built on
+[VisionCamera 5](https://github.com/mrousavy/react-native-vision-camera) and
+[React Native Skia](https://shopify.github.io/react-native-skia/) (both MIT).
+
+| Feature | How |
+|---|---|
+| Capture | Photo, portrait, night and video; front/rear; flash (screen flash on front cameras), torch for video; lens buttons (0.5x/1x/3x…) and pinch zoom; tap to focus; 3 s / 10 s timer; HDR auto/on/off; photo size and video 720p/1080p/4K at 30/60 fps |
+| Per-phone tuning | `src/camera/capabilities.ts` reads what each camera supports. `profiles.ts` picks a correction profile per maker (iPhone, Pixel, Galaxy, Xiaomi, OnePlus/OPPO/vivo, Motorola, generic) plus a front-camera layer and low-memory limits. The server learns per-model corrections from events where several phones shot together (`GET /camera/profiles`, `backend/app/calibration.py`) |
+| Light-aware | `light.ts`: scene brightness (EV) from ISO, shutter and aperture, light colour from white balance, backlight and contrast from a live preview histogram. Decides exposure bias, HDR, low-light boost, flash hint, multi-frame night shots and small look adjustments per shot |
+| UMe look | `look.ts`: one colour signature with skin-tone protection and a gentle pull toward natural skin hue. Runs as a GPU shader on the phone; the same maths runs on the server (`pipeline/look.py`). Both are checked against `shared/ume_look_vectors.json` |
+| Night shots | The phone captures 3-6 frames; the server aligns them, merges without ghosts and cleans colour noise (`pipeline/night.py`) |
+| Portrait | Background blur behind people with the open-source person segmenter (`pipeline/portrait.py`); depth data is captured where the phone has a depth camera |
+| Video | Phone stabilisation and white-balance lock while recording; then the server stabilises (if still shaky), evens out brightness flicker and colour drift, applies the UMe look, picks the best-moment thumbnail and detects faces (`pipeline/video.py`) |
+| Into events | Every capture is queued and uploaded in the background with retries, and saved to the phone's photos by default |
+
+The camera needs a **development build** (it does not run in Expo Go):
+
+```bash
+cd mobile
+npx eas-cli@latest build --profile development --platform android   # or ios
+npx expo start --dev-client
+```
+
+Mobile tests (look maths, GPU shader parity via CanvasKit, profiles, light logic): `npm test`.
+
 ## Run it
 
 ### Server
@@ -85,6 +112,7 @@ workers without changes.
 | MediaPipe Face Landmarker | faces, eyes, smiles, head pose | Apache-2.0 |
 | MediaPipe Selfie Segmenter | person/background mask for editing | Apache-2.0 |
 | OpenCV Haar cascade | small-face proposals | BSD-3 / Intel licence |
+| FFmpeg via PyAV | video decode/encode, lut3d colour | LGPL; the PyAV wheel's H.264 encoder (libx264) is GPL, fine for UMe's own servers, swap for OpenH264/hardware if the server is ever distributed |
 
 Deliberately **not** used: InsightFace pretrained recognition weights and NIMA/AVA
 aesthetic weights, because their licences or training data restrict commercial use.
