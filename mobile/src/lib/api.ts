@@ -104,6 +104,91 @@ export interface Style {
   description: string;
 }
 
+/** Someone at the event, by name (stands in for accounts until Phase 3). */
+export interface Guest {
+  id: string;
+  name: string;
+  photo_id: string | null;
+  box: number[] | null;
+}
+
+export interface ReactionSummary {
+  emoji: string;
+  count: number;
+  mine: boolean;
+  names: string[];
+}
+
+export interface TagHolder {
+  guest: Guest | null;
+  photo_id: string | null;
+  box: number[] | null; // the person in that photo: x, y, w, h from 0 to 1
+  source: 'auto' | 'guest' | null;
+  set_by: string | null;
+  set_at: string | null;
+  score: number | null;
+}
+
+export type TagKind = 'moment' | 'award';
+
+export interface Tag {
+  id: string;
+  event_id: string;
+  key: string;
+  name: string;
+  emoji: string;
+  kind: TagKind;
+  detector: string | null;
+  auto: boolean;
+  description: string | null;
+  photo_count: number;
+  cover_photo_id: string | null;
+  preview_photo_ids: string[];
+  holder: TagHolder | null;
+  reactions: ReactionSummary[];
+}
+
+export interface TaggedPhoto {
+  photo_tag_id: string;
+  photo_id: string;
+  width: number;
+  height: number;
+  score: number;
+  source: 'auto' | 'manual';
+  box: number[] | null;
+  is_best: boolean;
+  added_by: string | null;
+  reactions: ReactionSummary[];
+}
+
+export interface TagActivity {
+  id: string;
+  action: string;
+  text: string;
+  guest_name: string | null;
+  photo_id: string | null;
+  created_at: string;
+}
+
+export interface TagDetail extends Tag {
+  photos: TaggedPhoto[];
+  activity: TagActivity[];
+}
+
+export interface PhotoTag {
+  tag_id: string;
+  name: string;
+  emoji: string;
+  kind: TagKind;
+  photo_tag_id: string;
+  source: 'auto' | 'manual';
+  box: number[] | null;
+  holder_here: boolean;
+  reactions: ReactionSummary[];
+}
+
+export const REACTIONS = ['❤️', '😂', '🔥', '👏', '😮', '🙌'];
+
 export type PhotoFilter = 'all' | 'best' | 'duplicates' | 'rejected' | 'approved' | 'issues';
 
 export interface UploadAsset {
@@ -191,6 +276,18 @@ const json = (method: string, body?: unknown): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+function q(params: Record<string, string | null | undefined>) {
+  const u = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v) u.set(k, v);
+  const s = u.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Square picture of one person in a photo (face or upper body). */
+export function cropUrl(photoId: string, box: number[], size = 256) {
+  return imageUrl(`/photos/${photoId}/crop`, { box: box.map((v) => v.toFixed(4)).join(','), size });
+}
+
 /** URL for an image endpoint; the key goes in the query so image components can load it. */
 export function imageUrl(path: string, params: Record<string, string | number | boolean | undefined> = {}) {
   const q = new URLSearchParams();
@@ -211,7 +308,8 @@ export const api = {
     request<UEvent>(`/events/${id}`, json('PATCH', body)),
   deleteEvent: (id: string) => request<void>(`/events/${id}`, { method: 'DELETE' }),
   process: (id: string) => request<UEvent>(`/events/${id}/process`, { method: 'POST' }),
-  photos: (id: string, filter: PhotoFilter = 'all') => request<Photo[]>(`/events/${id}/photos?filter=${filter}`),
+  photos: (id: string, filter: PhotoFilter = 'all', tag?: string) =>
+    request<Photo[]>(`/events/${id}/photos?filter=${filter}${tag ? `&tag=${tag}` : ''}`),
   applyStyle: (id: string, style?: string, intensity?: number) =>
     request<UEvent>(`/events/${id}/apply-style`, json('POST', { style, intensity })),
   bulkReview: (id: string, photo_ids: string[], status: ReviewStatus) =>
@@ -222,6 +320,25 @@ export const api = {
   setBest: (id: string, is_best: boolean) => request<Photo>(`/photos/${id}/selection`, json('PUT', { is_best })),
   favourite: (id: string, value: boolean) => request<Photo>(`/photos/${id}/favourite?value=${value}`, { method: 'PUT' }),
   deletePhoto: (id: string) => request<void>(`/photos/${id}`, { method: 'DELETE' }),
+
+  // event tags
+  guests: (eventId: string) => request<Guest[]>(`/events/${eventId}/guests`),
+  addGuest: (eventId: string, name: string) => request<Guest>(`/events/${eventId}/guests`, json('POST', { name })),
+  tags: (eventId: string, me?: string | null) => request<Tag[]>(`/events/${eventId}/tags${q({ guest_id: me })}`),
+  tag: (id: string, me?: string | null) => request<TagDetail>(`/tags/${id}${q({ guest_id: me })}`),
+  createTag: (eventId: string, body: { name: string; emoji?: string; kind: TagKind; guest_id?: string | null }) =>
+    request<TagDetail>(`/events/${eventId}/tags`, json('POST', body)),
+  updateTag: (id: string, body: { name?: string; emoji?: string }) => request<Tag>(`/tags/${id}`, json('PATCH', body)),
+  deleteTag: (id: string) => request<void>(`/tags/${id}`, { method: 'DELETE' }),
+  tagPhoto: (tagId: string, photoId: string, me?: string | null, box?: number[] | null) =>
+    request<TagDetail>(`/tags/${tagId}/photos`, json('POST', { photo_id: photoId, guest_id: me, box })),
+  untagPhoto: (tagId: string, photoId: string, me?: string | null) =>
+    request<TagDetail>(`/tags/${tagId}/photos/${photoId}${q({ guest_id: me })}`, { method: 'DELETE' }),
+  reassign: (tagId: string, body: { guest_id?: string | null; photo_id?: string | null; box?: number[] | null; by_guest_id?: string | null; mode?: 'give' | 'name' }) =>
+    request<TagDetail>(`/tags/${tagId}/holder`, json('PUT', body)),
+  react: (tagId: string, me: string, emoji: string, photoId?: string) =>
+    request<ReactionSummary[]>(`/tags/${tagId}/reactions`, json('POST', { guest_id: me, emoji, photo_id: photoId })),
+  photoTags: (photoId: string, me?: string | null) => request<PhotoTag[]>(`/photos/${photoId}/tags${q({ guest_id: me })}`),
 
   videos: (eventId: string) => request<Video[]>(`/events/${eventId}/videos`),
   video: (id: string) => request<Video>(`/videos/${id}`),

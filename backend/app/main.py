@@ -13,10 +13,10 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import calibration, capture as capture_mod, imageio, processing, videos
+from . import calibration, capture as capture_mod, imageio, processing, tagging, videos
 from .config import MAX_UPLOAD_MB, MAX_VIDEO_MB, PREVIEW_MAX_SIDE, THUMB_MAX_SIDE
 from .db import Base, engine, ensure_columns, get_db
-from .models import Event, Photo, Video
+from .models import Event, Photo, PhotoTag, Video
 from .pipeline.editing import STYLES, edit
 from .pipeline.look import LOOK_VERSION
 from .schemas import (EVENT_TYPES, BulkReviewRequest, CalibrationOut, EditRequest, EventCreate, EventOut,
@@ -43,6 +43,9 @@ def require_key(authorization: str | None = Header(default=None), key: str | Non
 
 
 app = FastAPI(title="UMe API", version="0.1.0", dependencies=[Depends(require_key)])
+from .tags_api import router as tags_router  # noqa: E402
+
+app.include_router(tags_router)
 app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("UME_CORS", "*").split(","),
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -256,9 +259,12 @@ def process(event_id: str, db: Session = Depends(get_db)):
 
 @app.get("/events/{event_id}/photos", response_model=list[PhotoOut])
 def list_photos(event_id: str, filter: str = Query("all", pattern="^(all|best|duplicates|rejected|approved|issues)$"),
-                db: Session = Depends(get_db)):
+                tag: str | None = None, db: Session = Depends(get_db)):
     ev = _event_or_404(db, event_id)
     photos = ev.photos
+    if tag:
+        ids = set(db.scalars(select(PhotoTag.photo_id).where(PhotoTag.tag_id == tag, PhotoTag.removed.is_(False))))
+        photos = [p for p in photos if p.id in ids]
     if filter == "best":
         photos = [p for p in photos if p.is_best]
     elif filter == "duplicates":
@@ -455,7 +461,7 @@ def get_photo(photo_id: str, db: Session = Depends(get_db)):
     p = _photo_or_404(db, photo_id)
     out = PhotoDetail.model_validate(p, from_attributes=True)
     if out.metrics:
-        out.metrics = {k: v for k, v in out.metrics.items() if k != "hist"}
+        out.metrics = {k: v for k, v in out.metrics.items() if k not in ("hist", "scene")}
     return out
 
 
@@ -518,6 +524,7 @@ def change_selection(photo_id: str, body: SelectionChange, db: Session = Depends
         if p.edit_style is None:
             p.edit_style, p.edit_intensity = p.event.default_style, p.event.default_intensity
     db.commit()
+    tagging.retag(db, p.event, only="best_photos")
     return PhotoOut.model_validate(p, from_attributes=True)
 
 

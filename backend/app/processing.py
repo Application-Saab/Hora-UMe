@@ -13,11 +13,15 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 
-from . import imageio
+import cv2
+import numpy as np
+
+from . import imageio, tagging
 from .config import ANALYSIS_MAX_SIDE, WORKERS
 from .db import SessionLocal
 from .models import Event, Photo
 from .pipeline.analysis import analyze
+from .pipeline.scene import SCENE_VERSION, analyze_scene
 from .pipeline.selection import Item, assign_moments, default_target, group_duplicates, select_best
 from .storage import original_key, storage
 
@@ -27,9 +31,24 @@ _lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ume-event")
 
 
+def _load(event_id: str, photo_id: str):
+    return imageio.fit(imageio.open_image(storage.get(original_key(event_id, photo_id))), ANALYSIS_MAX_SIDE)
+
+
 def _analyze_one(event_id: str, photo_id: str):
-    img = imageio.fit(imageio.open_image(storage.get(original_key(event_id, photo_id))), ANALYSIS_MAX_SIDE)
-    return photo_id, analyze(img)
+    img = _load(event_id, photo_id)
+    a = analyze(img)
+    bgr = cv2.cvtColor(np.asarray(img), cv2.COLOR_RGB2BGR)
+    return photo_id, a, analyze_scene(bgr, [f.dict() for f in a.faces])
+
+
+def _scene_one(event_id: str, photo_id: str, faces: list[dict]):
+    bgr = cv2.cvtColor(np.asarray(_load(event_id, photo_id)), cv2.COLOR_RGB2BGR)
+    return photo_id, analyze_scene(bgr, faces)
+
+
+def _needs_scene(p: Photo) -> bool:
+    return p.analyzed and ((p.metrics or {}).get("scene") or {}).get("v") != SCENE_VERSION
 
 
 def process_event(event_id: str) -> None:
@@ -50,13 +69,14 @@ def process_event(event_id: str) -> None:
             by_id = {p.id: p for p in pending}
             for fut in futures:
                 try:
-                    pid, a = fut.result()
+                    pid, a, sc = fut.result()
                 except Exception as exc:  # one bad file should not stop the event
                     log.exception("analysis failed: %s", exc)
                     done += 1
                     continue
                 p = by_id[pid]
-                p.metrics = {**a.metrics, "faces_detail": [f.dict() for f in a.faces], "hist": a.color_hist}
+                p.metrics = {**a.metrics, "faces_detail": [f.dict() for f in a.faces], "hist": a.color_hist,
+                             "scene": sc}
                 p.quality_score, p.aesthetic_score, p.moment_score = a.quality, a.aesthetic, a.moment
                 p.overall_score, p.issues, p.phash = a.overall, a.issues, a.phash
                 p.face_count = len(a.faces)
@@ -66,7 +86,25 @@ def process_event(event_id: str) -> None:
                 event.status_message = f"Analysed {done} of {total} new photos"
                 db.commit()
 
-        event.status_message = "Choosing the best photos"
+        # photos analysed before event tags existed: add objects and poses
+        older = [p for p in photos if _needs_scene(p)]
+        if older:
+            event.status_message = "Looking for moments to tag"
+            db.commit()
+            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                futures = [pool.submit(_scene_one, event_id, p.id, (p.metrics or {}).get("faces_detail") or [])
+                           for p in older]
+                by_id = {p.id: p for p in older}
+                for fut in futures:
+                    try:
+                        pid, sc = fut.result()
+                    except Exception as exc:
+                        log.exception("scene analysis failed: %s", exc)
+                        continue
+                    by_id[pid].metrics = {**(by_id[pid].metrics or {}), "scene": sc}
+            db.commit()
+
+        event.status_message = "Choosing the best photos and tagging moments"
         db.commit()
         select_for_event(db, event)
         event.status, event.progress = "done", 1.0
@@ -114,6 +152,7 @@ def select_for_event(db, event: Event) -> None:
         if p.is_best and not was_best and p.edit_style is None:
             p.edit_style, p.edit_intensity = event.default_style, event.default_intensity
     db.commit()
+    tagging.retag(db, event)
 
 
 def start(event_id: str) -> bool:

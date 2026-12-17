@@ -1,11 +1,15 @@
 import Slider from '@react-native-community/slider';
-import { Stack, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { CompareView } from '../../components/CompareView';
+import { Reactions } from '../../components/Reactions';
+import { Sheet } from '../../components/Sheet';
 import { Button, Card, Chip, ErrorBanner, Muted, ScoreBar } from '../../components/ui';
-import { api, imageUrl, ISSUE_LABELS, Photo, ReviewStatus, Style } from '../../lib/api';
+import { WhoAreYou } from '../../components/WhoAreYou';
+import { api, imageUrl, ISSUE_LABELS, Photo, PhotoTag, ReviewStatus, Style, Tag } from '../../lib/api';
+import { useMe } from '../../lib/me';
 import { saveImageToLibrary } from '../../lib/files';
 import { colors, space } from '../../lib/theme';
 
@@ -18,6 +22,33 @@ export default function PhotoScreen() {
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [tags, setTags] = useState<PhotoTag[]>([]);
+  const [allTags, setAllTags] = useState<Tag[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const pending = useRef<((me: string) => void) | null>(null);
+  const { me, guests, choose } = useMe(photo?.event_id);
+
+  const loadTags = useCallback(async () => {
+    if (!id) return;
+    setTags(await api.photoTags(id, me).catch(() => []));
+  }, [id, me]);
+  useEffect(() => {
+    loadTags();
+  }, [loadTags]);
+  const asMe = (fn: (me: string) => void) => {
+    if (me) return fn(me);
+    pending.current = fn;
+    setAsking(true);
+  };
+  const tagAction = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await loadTags();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -115,6 +146,31 @@ export default function PhotoScreen() {
       {msg ? <Muted style={{ textAlign: 'center', marginTop: space(2) }}>{msg}</Muted> : null}
 
       <Card style={{ marginTop: space(5) }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: space(2) }}>
+          <Text style={[s.cardTitle, { flex: 1, marginBottom: 0 }]}>Tags</Text>
+          <Button
+            small
+            variant="ghost"
+            label="＋ Add tag"
+            onPress={async () => {
+              setAllTags(await api.tags(photo.event_id, me).catch(() => []));
+              setAdding(true);
+            }}
+          />
+        </View>
+        {tags.length === 0 ? <Muted style={{ fontSize: 13 }}>No tags on this photo yet.</Muted> : null}
+        {tags.map((t) => (
+          <View key={t.photo_tag_id} style={s.tagRow}>
+            <Text onPress={() => router.push(`/tag/${t.tag_id}`)} style={s.tagName} accessibilityRole="link">
+              {t.emoji} {t.name}
+              {t.holder_here ? <Text style={{ color: colors.primary }}>  · winner's photo</Text> : null}
+            </Text>
+            <Reactions compact reactions={t.reactions} onToggle={(e) => asMe((m) => tagAction(() => api.react(t.tag_id, m, e, photo.id)))} />
+          </View>
+        ))}
+      </Card>
+
+      <Card style={{ marginTop: space(5) }}>
         <Text style={s.cardTitle}>Why UMe {photo.is_best ? 'picked' : 'scored'} this photo</Text>
         {photo.selection_reason ? <Text style={{ color: colors.text, marginBottom: space(3) }}>{photo.selection_reason}</Text> : null}
         {photo.duplicate_of ? <Muted style={{ marginBottom: space(3) }}>A similar shot scored higher, so this one was set aside.</Muted> : null}
@@ -145,6 +201,40 @@ export default function PhotoScreen() {
           {photo.taken_at ? ` · ${new Date(photo.taken_at).toLocaleString()}` : ''}
         </Muted>
       </Card>
+
+      <Sheet visible={adding} title="Add a tag to this photo" onClose={() => setAdding(false)}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+          {allTags
+            .filter((t) => !tags.some((x) => x.tag_id === t.id))
+            .map((t) => (
+              <Chip
+                key={t.id}
+                label={`${t.emoji} ${t.name}`}
+                style={{ marginBottom: 8 }}
+                onPress={() =>
+                  asMe((m) =>
+                    tagAction(async () => {
+                      await api.tagPhoto(t.id, photo.id, m);
+                      setAdding(false);
+                    }),
+                  )
+                }
+              />
+            ))}
+        </View>
+        <Muted style={{ fontSize: 12, marginTop: space(2) }}>New tags can be made on the event screen.</Muted>
+      </Sheet>
+      <WhoAreYou
+        visible={asking}
+        guests={guests}
+        onClose={() => setAsking(false)}
+        onChoose={async (g) => {
+          const gid = await choose(g);
+          const fn = pending.current;
+          pending.current = null;
+          if (gid && fn) fn(gid);
+        }}
+      />
     </ScrollView>
   );
 }
@@ -153,6 +243,8 @@ const s = StyleSheet.create({
   wrap: { padding: space(4), paddingBottom: space(12), maxWidth: 900, width: '100%', alignSelf: 'center' },
   row: { flexDirection: 'row', gap: space(3) },
   section: { color: colors.muted, fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.6, marginTop: space(5), marginBottom: space(2) },
+  tagRow: { paddingVertical: space(2), borderTopWidth: 1, borderTopColor: colors.border, gap: 6 },
+  tagName: { color: colors.text, fontWeight: '600', fontSize: 14 },
   cardTitle: { color: colors.text, fontWeight: '700', fontSize: 16, marginBottom: space(2) },
   issue: { color: '#000', backgroundColor: colors.warning, fontWeight: '700', fontSize: 12, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginRight: 6, marginBottom: 6, overflow: 'hidden' },
 });

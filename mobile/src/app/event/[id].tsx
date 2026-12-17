@@ -3,11 +3,14 @@ import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { NewTagSheet, TagStrip } from '../../components/TagStrip';
 import { VideoStrip } from '../../components/VideoStrip';
+import { WhoAreYou } from '../../components/WhoAreYou';
 import { PhotoGrid } from '../../components/PhotoGrid';
 import { Button, Card, Chip, Empty, ErrorBanner, Muted, ProgressBar } from '../../components/ui';
-import { api, eventEmoji, imageUrl, Photo, PhotoFilter, Style, UEvent } from '../../lib/api';
+import { api, eventEmoji, imageUrl, Photo, PhotoFilter, Style, Tag, TagKind, UEvent } from '../../lib/api';
 import { downloadAndShare } from '../../lib/files';
+import { useMe } from '../../lib/me';
 import { colors, space } from '../../lib/theme';
 
 const FILTERS: { key: PhotoFilter; label: string }[] = [
@@ -41,6 +44,10 @@ export default function EventScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [upload, setUpload] = useState<{ done: number; total: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [newTag, setNewTag] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const { me, meGuest, guests, choose } = useMe(id);
   const filterRef = useRef(filter);
   filterRef.current = filter;
 
@@ -52,11 +59,12 @@ export default function EventScreen() {
       // before processing there are no best picks yet; show everything
       const f = e.best_count === 0 && filterRef.current === 'best' ? 'all' : filterRef.current;
       setPhotos(await api.photos(id, f));
+      if (e.photo_count) setTags(await api.tags(id, me).catch(() => []));
       setError(null);
     } catch (err) {
       setError((err as Error).message);
     }
-  }, [id]);
+  }, [id, me]);
 
   useFocusEffect(
     useCallback(() => {
@@ -214,6 +222,18 @@ export default function EventScreen() {
         </>
       ) : null}
 
+      {ev.status === 'done' || tags.some((t) => t.photo_count > 0) ? (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: space(2) }}>
+            <Text style={[s.section, { flex: 1, marginBottom: 0, marginTop: 0 }]}>Tags</Text>
+            <Text onPress={() => setAsking(true)} style={{ color: colors.muted, fontSize: 12 }} accessibilityRole="button">
+              {meGuest ? `You are ${meGuest.name} · change` : 'Who are you?'}
+            </Text>
+          </View>
+          <TagStrip tags={tags} onNew={() => setNewTag(true)} />
+        </>
+      ) : null}
+
       {ev.video_count ? <VideoStrip eventId={ev.id} refreshKey={ev.video_count} /> : null}
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: space(2) }}>
@@ -240,6 +260,16 @@ export default function EventScreen() {
           )
         }
       />
+      <NewTagSheet
+        visible={newTag}
+        onClose={() => setNewTag(false)}
+        onCreate={async (name: string, kind: TagKind, emoji?: string) => {
+          const t = await api.createTag(ev.id, { name, kind, emoji, guest_id: me });
+          await load();
+          router.push(`/tag/${t.id}`);
+        }}
+      />
+      <WhoAreYou visible={asking} guests={guests} onClose={() => setAsking(false)} onChoose={choose} />
     </View>
   );
 }

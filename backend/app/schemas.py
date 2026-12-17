@@ -128,3 +128,135 @@ class CalibrationOut(BaseModel):
     warmth: float
     tint: float
     saturation: float
+
+
+# ------------------------------------------------------------------ event tags
+REACTIONS = ["❤️", "😂", "🔥", "👏", "😮", "🙌"]
+Box = list[float]
+
+
+class GuestIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    photo_id: str | None = None
+    box: Box | None = Field(default=None, min_length=4, max_length=4)
+
+
+class GuestUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    photo_id: str | None = None
+    box: Box | None = Field(default=None, min_length=4, max_length=4)
+
+
+class GuestOut(BaseModel):
+    id: str
+    name: str
+    photo_id: str | None = None
+    box: Box | None = None
+
+
+class ReactionOut(BaseModel):
+    emoji: str
+    count: int
+    mine: bool = False
+    names: list[str] = []
+
+
+class HolderOut(BaseModel):
+    guest: GuestOut | None = None
+    photo_id: str | None = None
+    box: Box | None = None
+    source: str | None = None  # auto | guest
+    set_by: str | None = None  # guest name
+    set_at: datetime | None = None
+    score: float | None = None
+
+
+class TagOut(BaseModel):
+    id: str
+    event_id: str
+    key: str
+    name: str
+    emoji: str
+    kind: str
+    detector: str | None
+    auto: bool
+    description: str | None = None
+    photo_count: int = 0
+    cover_photo_id: str | None = None
+    preview_photo_ids: list[str] = []
+    holder: HolderOut | None = None
+    reactions: list[ReactionOut] = []
+
+
+class TagPhotoOut(BaseModel):
+    photo_tag_id: str
+    photo_id: str
+    width: int
+    height: int
+    score: float
+    source: str
+    box: Box | None = None
+    is_best: bool = False
+    added_by: str | None = None
+    reactions: list[ReactionOut] = []
+
+
+class ActivityOut(BaseModel):
+    id: str
+    action: str
+    text: str
+    guest_name: str | None = None
+    photo_id: str | None = None
+    created_at: datetime
+
+
+class TagDetail(TagOut):
+    photos: list[TagPhotoOut] = []
+    activity: list[ActivityOut] = []
+
+
+class TagCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    emoji: str | None = Field(default=None, max_length=16)
+    kind: str = Field(default="moment", pattern="^(moment|award)$")
+    guest_id: str | None = None
+
+
+class TagUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    emoji: str | None = Field(default=None, min_length=1, max_length=16)
+
+
+class TagPhotoAdd(BaseModel):
+    photo_id: str
+    guest_id: str | None = None
+    box: Box | None = Field(default=None, min_length=4, max_length=4)
+
+
+class HolderChange(BaseModel):
+    """Give an award to someone: a named guest, a person in a photo (photo_id + box), or both."""
+    guest_id: str | None = None
+    photo_id: str | None = None
+    box: Box | None = Field(default=None, min_length=4, max_length=4)
+    by_guest_id: str | None = None
+    # name: "the person UMe picked is <guest>" (keeps the photo and the reactions)
+    # give: the award goes to a different person
+    mode: str = Field(default="give", pattern="^(give|name)$")
+
+
+class ReactionToggle(BaseModel):
+    guest_id: str
+    emoji: str
+    photo_id: str | None = None  # react to the tag on this photo; empty = react to the award itself
+
+
+class PhotoTagOut(BaseModel):
+    tag_id: str
+    name: str
+    emoji: str
+    kind: str
+    photo_tag_id: str
+    source: str
+    box: Box | None = None
+    holder_here: bool = False  # this photo shows the award's holder
+    reactions: list[ReactionOut] = []
