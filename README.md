@@ -51,6 +51,42 @@ npx expo start --dev-client
 
 Mobile tests (look maths, GPU shader parity via CanvasKit, profiles, light logic): `npm test`.
 
+## Event tags, reactions and awards
+
+An event of 300 to 500 photos gets automatic **tags** after processing. Each tag is either a set of
+photos (a *moment*) or a title for one person (an *award*). Guests react to tags with emoji and
+can give an award to someone else.
+
+| Tag | Kind | How UMe fills it |
+|---|---|---|
+| ⭐ Best photos | moment | The event's best picks (follows any picks you add or remove) |
+| 🎂 Cake moments | moment | A cake found by the object detector, with people around it (a knife nearby counts as cake cutting) |
+| 💃 Dance floor | moment | People whose body pose looks like dancing: arms up and out, bent knees, leaning, one foot off the floor |
+| 🕺 Best dancer | award | The strongest dancing pose of the event, ideally with a clear face |
+| 😁 Brightest smile | award | The biggest smile on a sharp, open-eyed face turned to the camera |
+| 👥 Group photos | moment | 5 or more faces, looking at the camera, eyes open |
+| 🥂 Cheers & toasts | moment | Wine glasses raised to face height |
+| 🍽️ Food & feast | moment | Several plates, bowls or food on a table |
+| 📸 Candid moments | moment | Smiling people not looking at the camera |
+| 🎈 Décor & details | moment | Good photos with no people in them |
+
+- **Custom tags.** Anyone can add a tag. If its name matches something UMe detects ("Cake cutting",
+  "Best smile", "Family photos"), UMe fills it straight away. Other tags ("Mehndi hands",
+  "Best dressed") are filled by guests from the photo screen.
+- **Reactions.** ❤️ 😂 🔥 👏 😮 🙌 on an award, or on any tagged photo. Tap again to take it back.
+- **Reassigning awards.** UMe doesn't know *who* people are (that is Phase 2 face identification),
+  so an award first points at "the person in this photo". A guest can put a name to them, or give
+  the award to another guest or to someone in another photo. Every change is kept in the tag's history.
+- **Guests.** Until accounts arrive in Phase 3, each phone picks a name per event ("Who are you?").
+  A guest is only a name: it grants no access to anything.
+- **Re-processing keeps people's changes.** Photos guests added stay, photos they removed stay
+  removed, and an award a guest reassigned is not re-picked.
+
+Models: MediaPipe object detector (EfficientDet-Lite2, COCO classes) and MediaPipe pose landmarker,
+both Apache-2.0, run on the UMe server. Older events get them the next time you tap **Find best photos**.
+Code: `backend/app/pipeline/scene.py`, `pipeline/tags.py`, `tagging.py`, `tags_api.py`; app screens
+`src/app/tag/[id].tsx`, `src/components/TagStrip.tsx`.
+
 ## Run it
 
 ### Server
@@ -59,7 +95,7 @@ Mobile tests (look maths, GPU shader parity via CanvasKit, profiles, light logic
 cd backend
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-./download_models.sh            # ~4 MB of open-source models
+./download_models.sh            # ~26 MB of open-source models
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 pytest -q                       # tests
 ```
@@ -111,6 +147,8 @@ workers without changes.
 |---|---|---|
 | MediaPipe Face Landmarker | faces, eyes, smiles, head pose | Apache-2.0 |
 | MediaPipe Selfie Segmenter | person/background mask for editing | Apache-2.0 |
+| MediaPipe Object Detector (EfficientDet-Lite2) | cakes, glasses, food for event tags | Apache-2.0 |
+| MediaPipe Pose Landmarker | body poses for dancing tags | Apache-2.0 |
 | OpenCV Haar cascade | small-face proposals | BSD-3 / Intel licence |
 | FFmpeg via PyAV | video decode/encode, lut3d colour | LGPL; the PyAV wheel's H.264 encoder (libx264) is GPL, fine for UMe's own servers, swap for OpenH264/hardware if the server is ever distributed |
 
