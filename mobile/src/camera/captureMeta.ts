@@ -25,10 +25,12 @@ export interface CaptureMetaInput {
 }
 
 export function captureMeta(i: CaptureMetaInput) {
+  const at = i.capturedAt ?? new Date();
   return {
     source: 'ume-camera',
     mode: i.mode,
-    captured_at: (i.capturedAt ?? new Date()).toISOString(),
+    captured_at: at.toISOString(),
+    local_hour: at.getHours(), // the server only gets UTC; tags like "Golden hour" need the local time
     look_version: LOOK_VERSION,
     look_applied: i.lookApplied,
     look: i.look,

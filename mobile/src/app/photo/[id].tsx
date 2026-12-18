@@ -8,7 +8,8 @@ import { Reactions } from '../../components/Reactions';
 import { Sheet } from '../../components/Sheet';
 import { Button, Card, Chip, ErrorBanner, Muted, ScoreBar } from '../../components/ui';
 import { WhoAreYou } from '../../components/WhoAreYou';
-import { api, imageUrl, ISSUE_LABELS, Photo, PhotoTag, ReviewStatus, Style, Tag } from '../../lib/api';
+import { CataloguePicker } from '../../components/TagStrip';
+import { api, CatalogueGroup, imageUrl, ISSUE_LABELS, Photo, PhotoTag, ReviewStatus, Style, Tag } from '../../lib/api';
 import { useMe } from '../../lib/me';
 import { saveImageToLibrary } from '../../lib/files';
 import { colors, space } from '../../lib/theme';
@@ -24,6 +25,7 @@ export default function PhotoScreen() {
   const [saving, setSaving] = useState(false);
   const [tags, setTags] = useState<PhotoTag[]>([]);
   const [allTags, setAllTags] = useState<Tag[]>([]);
+  const [catalogue, setCatalogue] = useState<CatalogueGroup[]>([]);
   const [adding, setAdding] = useState(false);
   const [asking, setAsking] = useState(false);
   const pending = useRef<((me: string) => void) | null>(null);
@@ -153,7 +155,9 @@ export default function PhotoScreen() {
             variant="ghost"
             label="＋ Add tag"
             onPress={async () => {
-              setAllTags(await api.tags(photo.event_id, me).catch(() => []));
+              const [t, c] = await Promise.all([api.tags(photo.event_id, me).catch(() => []), api.catalogue(photo.event_id).catch(() => [])]);
+              setAllTags(t);
+              setCatalogue(c);
               setAdding(true);
             }}
           />
@@ -222,7 +226,19 @@ export default function PhotoScreen() {
               />
             ))}
         </View>
-        <Muted style={{ fontSize: 12, marginTop: space(2) }}>New tags can be made on the event screen.</Muted>
+        <Text style={[s.section, { marginTop: space(4) }]}>More tags</Text>
+        <CataloguePicker
+          groups={catalogue}
+          onPick={(entry) =>
+            asMe((m) =>
+              tagAction(async () => {
+                await api.createTag(photo.event_id, { catalogue_key: entry.key, photo_id: photo.id, guest_id: m });
+                setAdding(false);
+              }),
+            )
+          }
+        />
+        <Muted style={{ fontSize: 12, marginTop: space(2) }}>Your own tags can be made on the event screen.</Muted>
       </Sheet>
       <WhoAreYou
         visible={asking}

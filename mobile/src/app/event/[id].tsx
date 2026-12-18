@@ -262,9 +262,15 @@ export default function EventScreen() {
       />
       <NewTagSheet
         visible={newTag}
+        eventId={ev.id}
         onClose={() => setNewTag(false)}
         onCreate={async (name: string, kind: TagKind, emoji?: string) => {
           const t = await api.createTag(ev.id, { name, kind, emoji, guest_id: me });
+          await load();
+          router.push(`/tag/${t.id}`);
+        }}
+        onPick={async (entry) => {
+          const t = await api.createTag(ev.id, { catalogue_key: entry.key, guest_id: me });
           await load();
           router.push(`/tag/${t.id}`);
         }}

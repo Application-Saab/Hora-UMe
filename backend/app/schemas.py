@@ -181,6 +181,8 @@ class TagOut(BaseModel):
     detector: str | None
     auto: bool
     description: str | None = None
+    status: str = "custom"  # now (UMe finds it) | scene | phase2 | guests | custom
+    group: str | None = None
     photo_count: int = 0
     cover_photo_id: str | None = None
     preview_photo_ids: list[str] = []
@@ -216,10 +218,28 @@ class TagDetail(TagOut):
 
 
 class TagCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    catalogue_key: str | None = Field(default=None, max_length=40)  # a tag from GET /tag-catalogue
+    name: str | None = Field(default=None, min_length=1, max_length=60)  # or a custom name
     emoji: str | None = Field(default=None, max_length=16)
     kind: str = Field(default="moment", pattern="^(moment|award)$")
     guest_id: str | None = None
+    photo_id: str | None = None  # tag this photo straight away
+
+
+class CatalogueEntryOut(BaseModel):
+    key: str
+    name: str
+    emoji: str
+    kind: str
+    status: str
+    description: str
+    auto: bool
+    tag_id: str | None = None  # the event's tag, when it already has this one
+
+
+class CatalogueGroup(BaseModel):
+    name: str
+    tags: list[CatalogueEntryOut]
 
 
 class TagUpdate(BaseModel):

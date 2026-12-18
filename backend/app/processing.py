@@ -21,6 +21,7 @@ from .config import ANALYSIS_MAX_SIDE, WORKERS
 from .db import SessionLocal
 from .models import Event, Photo
 from .pipeline.analysis import analyze
+from .pipeline.faces import detect_faces
 from .pipeline.scene import SCENE_VERSION, analyze_scene
 from .pipeline.selection import Item, assign_moments, default_target, group_duplicates, select_best
 from .storage import original_key, storage
@@ -43,8 +44,16 @@ def _analyze_one(event_id: str, photo_id: str):
 
 
 def _scene_one(event_id: str, photo_id: str, faces: list[dict]):
+    """Photos analysed by an older version: faces again (for expressions), objects and poses."""
     bgr = cv2.cvtColor(np.asarray(_load(event_id, photo_id)), cv2.COLOR_RGB2BGR)
-    return photo_id, analyze_scene(bgr, faces)
+    fresh = [f.dict() for f in detect_faces(bgr)]
+    # keep the earlier faces (scores and picks were made with them) and add the new expression values
+    merged = []
+    for f in faces:
+        cx, cy = f["x"] + f["w"] / 2, f["y"] + f["h"] / 2
+        match = next((g for g in fresh if g["x"] <= cx <= g["x"] + g["w"] and g["y"] <= cy <= g["y"] + g["h"]), None)
+        merged.append({**{k: v for k, v in (match or {}).items() if k not in f}, **f})
+    return photo_id, analyze_scene(bgr, merged), merged
 
 
 def _needs_scene(p: Photo) -> bool:
@@ -97,11 +106,11 @@ def process_event(event_id: str) -> None:
                 by_id = {p.id: p for p in older}
                 for fut in futures:
                     try:
-                        pid, sc = fut.result()
+                        pid, sc, faces = fut.result()
                     except Exception as exc:
                         log.exception("scene analysis failed: %s", exc)
                         continue
-                    by_id[pid].metrics = {**(by_id[pid].metrics or {}), "scene": sc}
+                    by_id[pid].metrics = {**(by_id[pid].metrics or {}), "scene": sc, "faces_detail": faces}
             db.commit()
 
         event.status_message = "Choosing the best photos and tagging moments"

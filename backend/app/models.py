@@ -32,6 +32,7 @@ class Event(Base):
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     tags_seeded: Mapped[bool] = mapped_column(Boolean, default=False)
+    seeded_keys: Mapped[list | None] = mapped_column(JSON, nullable=True)  # automatic tags already created
 
     photos: Mapped[list["Photo"]] = relationship(
         back_populates="event", cascade="all, delete-orphan", order_by="Photo.created_at"

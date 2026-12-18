@@ -112,7 +112,10 @@ export default function TagScreen() {
       />
       <ScrollView contentContainerStyle={s.wrap}>
         {error ? <ErrorBanner message={error} /> : null}
-        {tag.description ? <Muted style={{ marginBottom: space(3) }}>{tag.description}</Muted> : null}
+        {tag.description ? <Muted style={{ marginBottom: 4 }}>{tag.description}</Muted> : null}
+        <Muted style={{ fontSize: 12, marginBottom: space(3) }}>
+          {tag.status === 'now' ? '✨ UMe finds these photos. Anyone can add or remove one.' : 'Guests tag these photos: open a photo and tap "Add tag".'}
+        </Muted>
 
         {award ? (
           <Card style={{ alignItems: 'center', marginBottom: space(4) }}>

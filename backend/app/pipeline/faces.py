@@ -29,6 +29,13 @@ class Face:
     smile: float  # 0..1
     sharpness: float  # 0..1 (local Laplacian variance, normalised)
     yaw: float  # rough left/right turn, 0 = frontal, 1 = profile
+    # expressions (0..1) for event tags: laughing, surprise, silly faces, blowing candles
+    jaw_open: float = 0.0
+    pucker: float = 0.0
+    brow_up: float = 0.0
+    cheek_puff: float = 0.0
+    tongue_out: float = 0.0
+    wink: float = 0.0  # one eye shut, the other open
 
     def dict(self):
         return {k: round(v, 4) for k, v in asdict(self).items()}
@@ -144,11 +151,19 @@ def _landmark_faces(lm, bgr: np.ndarray, gray: np.ndarray, roi) -> list[Face]:
         except IndexError:
             yaw = 0.0
         fcrop = gray[int(y0 * H): int(y1 * H), int(x0 * W): int(x1 * W)]
+        bl, br = bs.get("eyeBlinkLeft", 0.0), bs.get("eyeBlinkRight", 0.0)
         faces.append(Face(
             x0, y0, x1 - x0, y1 - y0,
             eyes_open=float(np.clip(1 - blink * 1.15, 0, 1)),
             smile=float(np.clip(smile * 1.4, 0, 1)),
             sharpness=local_sharpness(fcrop),
             yaw=yaw,
+            jaw_open=float(np.clip(bs.get("jawOpen", 0.0) * 1.5, 0, 1)),
+            pucker=float(np.clip(bs.get("mouthPucker", 0.0) * 1.3, 0, 1)),
+            brow_up=float(np.clip((bs.get("browInnerUp", 0.0) + (bs.get("browOuterUpLeft", 0.0)
+                                                                    + bs.get("browOuterUpRight", 0.0)) / 2) * 0.9, 0, 1)),
+            cheek_puff=float(np.clip(bs.get("cheekPuff", 0.0) * 1.5, 0, 1)),
+            tongue_out=float(np.clip(bs.get("tongueOut", 0.0) * 1.5, 0, 1)),
+            wink=float(np.clip(abs(bl - br) * 1.4 - 0.2, 0, 1)),
         ))
     return faces
