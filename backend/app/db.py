@@ -38,7 +38,7 @@ def ensure_columns() -> None:
     (create_all only creates missing tables). Safe to run on every start."""
     from sqlalchemy import inspect, text
 
-    wanted = {"photos": {"capture": "JSON"}, "events": {"tags_seeded": "BOOLEAN DEFAULT FALSE"}}
+    wanted = {"photos": {"capture": "JSON"}, "events": {"tags_seeded": "BOOLEAN DEFAULT FALSE", "seeded_keys": "JSON"}}
     insp = inspect(engine)
     with engine.begin() as conn:
         for table, cols in wanted.items():

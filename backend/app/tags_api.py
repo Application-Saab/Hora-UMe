@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session
 from . import imageio, tagging
 from .db import get_db
 from .models import Event, Guest, Photo, PhotoTag, Tag, TagActivity, TagReaction
+from .pipeline.catalogue import BY_KEY, CATALOGUE, GROUPS, for_event
 from .pipeline.tags import DETECTORS, match_detector
-from .schemas import (REACTIONS, ActivityOut, GuestIn, GuestOut, GuestUpdate, HolderChange, HolderOut, PhotoTagOut,
+from .schemas import (REACTIONS, ActivityOut, CatalogueEntryOut, CatalogueGroup, GuestIn, GuestOut, GuestUpdate, HolderChange, HolderOut, PhotoTagOut,
                       ReactionOut, ReactionToggle, TagCreate, TagDetail, TagOut, TagPhotoAdd, TagPhotoOut, TagUpdate)
 from .storage import original_key, storage
 
@@ -88,9 +89,11 @@ def _tag_out(db: Session, t: Tag, me: str | None, names: dict[str, str], counts:
                            score=t.holder_score)
     pv = previews.get(t.id, [])
     cover = t.holder_photo_id if t.kind == "award" and t.holder_photo_id else (pv[0] if pv else None)
-    d = DETECTORS.get(t.detector or "")
+    entry = BY_KEY.get(t.key) or BY_KEY.get(t.detector or "")
     return cls(id=t.id, event_id=t.event_id, key=t.key, name=t.name, emoji=t.emoji, kind=t.kind, detector=t.detector,
-               auto=t.detector is not None, description=d.description if d and t.key == d.key else None,
+               auto=t.detector is not None, description=entry.description if entry else None,
+               status=entry.status if entry else ("now" if t.detector else "custom"),
+               group=entry.group if entry else None,
                photo_count=counts.get(t.id, 0), cover_photo_id=cover, preview_photo_ids=pv[:6], holder=holder,
                reactions=_summaries(tag_reactions.get(t.id, []), names, me), **extra)
 
@@ -163,8 +166,12 @@ def delete_guest(guest_id: str, db: Session = Depends(get_db)):
 # ------------------------------------------------------------------ tags
 def _event_tags(db: Session, event_id: str, me: str | None) -> list[TagOut]:
     ev = _event(db, event_id)
-    if not ev.tags_seeded:
-        tagging.ensure_defaults(db, ev)
+    made = tagging.ensure_defaults(db, ev)
+    if made:  # tags UMe learned to find since this event was last tagged
+        photos = tagging.tag_photos(ev.photos)
+        for t in made:
+            tagging.fill_tag(db, t, photos)
+    if db.new or db.dirty:
         db.commit()
     tags = list(db.scalars(select(Tag).where(Tag.event_id == event_id).order_by(Tag.position, Tag.created_at)))
     names = _names(db, event_id)
@@ -189,26 +196,71 @@ def reaction_choices():
     return REACTIONS
 
 
+@router.get("/tag-catalogue", response_model=list[CatalogueGroup])
+def tag_catalogue(event_id: str | None = None, event_type: str | None = None,
+                  every: bool = Query(False, alias="all"), db: Session = Depends(get_db)):
+    """The 100 tags UMe knows, in groups. With an event, each one says whether the event
+    already has it, and only the tags that suit the event type are listed (unless all=true)."""
+    have: dict[str, str] = {}
+    if event_id:
+        ev = _event(db, event_id)
+        event_type = event_type or ev.event_type
+        have = {t.key: t.id for t in db.scalars(select(Tag).where(Tag.event_id == event_id))}
+    entries = CATALOGUE if every else for_event(event_type)
+    out = []
+    for group in GROUPS:
+        items = [CatalogueEntryOut(key=e.key, name=e.name, emoji=e.emoji, kind=e.kind, status=e.status,
+                                   description=e.description, auto=e.auto, tag_id=have.get(e.key))
+                 for e in entries if e.group == group]
+        if items:
+            out.append(CatalogueGroup(name=group, tags=items))
+    return out
+
+
 @router.post("/events/{event_id}/tags", response_model=TagDetail, status_code=201)
 def create_tag(event_id: str, body: TagCreate, db: Session = Depends(get_db)):
-    """A new tag. If its name matches something UMe can detect ("Cake cutting",
-    "Best smile"), UMe fills it straight away; otherwise guests tag photos by hand."""
+    """A new tag, picked from the catalogue (catalogue_key) or named by a guest.
+    UMe fills it straight away when it can find those photos itself ("Cake cutting",
+    "Best smile"); otherwise guests tag photos by hand. Adding a photo_id tags that photo too."""
     ev = _event(db, event_id)
     tagging.ensure_defaults(db, ev)
     g = _guest(db, body.guest_id, event_id)
-    name = " ".join(body.name.split())
-    if any(t.name.casefold() == name.casefold() for t in db.scalars(select(Tag).where(Tag.event_id == event_id))):
+    existing = list(db.scalars(select(Tag).where(Tag.event_id == event_id)))
+    if body.catalogue_key:
+        entry = BY_KEY.get(body.catalogue_key)
+        if entry is None:
+            raise HTTPException(404, "no such tag in the catalogue")
+        if any(t.key == entry.key for t in existing):
+            raise HTTPException(409, f"this event already has '{entry.name}'")
+        name, emoji, kind, key = entry.name, body.emoji or entry.emoji, entry.kind, entry.key
+        detector = entry.key if entry.auto else None
+    else:
+        name = " ".join((body.name or "").split())
+        if not name:
+            raise HTTPException(422, "give the tag a name")
+        kind = body.kind
+        detector = match_detector(name, kind)
+        emoji = body.emoji or (DETECTORS[detector].emoji if detector else ("🏆" if kind == "award" else "🏷️"))
+        key = f"custom-{name.lower()[:40]}"
+    if any(t.name.casefold() == name.casefold() for t in existing):
         raise HTTPException(409, f"there is already a tag called '{name}'")
-    detector = match_detector(name, body.kind)
-    emoji = body.emoji or (DETECTORS[detector].emoji if detector else ("🏆" if body.kind == "award" else "🏷️"))
-    last = max((t.position for t in db.scalars(select(Tag).where(Tag.event_id == event_id))), default=0)
-    t = Tag(event_id=event_id, key=f"custom-{name.lower()[:40]}", name=name, emoji=emoji, kind=body.kind,
+    photo = _photo_in(db, body.photo_id, event_id) if body.photo_id else None
+    last = max((t.position for t in existing), default=0)
+    t = Tag(event_id=event_id, key=key, name=name, emoji=emoji, kind=kind,
             detector=detector, position=last + 1, created_by=g.id if g else None)
     db.add(t)
     db.flush()
     tagging.log(db, t, "created", f"{g.name if g else 'Someone'} created this tag", guest_id=g.id if g else None)
     if detector:
         tagging.fill_tag(db, t, tagging.tag_photos(ev.photos))
+    if photo is not None:
+        db.flush()
+        pt = db.scalar(select(PhotoTag).where(PhotoTag.tag_id == t.id, PhotoTag.photo_id == photo.id))
+        if pt is None:
+            db.add(PhotoTag(tag_id=t.id, photo_id=photo.id, event_id=event_id, score=1.0, source="manual",
+                            added_by=g.id if g else None))
+        tagging.log(db, t, "photo_added", f"{g.name if g else 'Someone'} added a photo",
+                    guest_id=g.id if g else None, photo_id=photo.id)
     db.commit()
     return get_tag(t.id, body.guest_id, db)
 

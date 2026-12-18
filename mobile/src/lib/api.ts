@@ -131,6 +131,26 @@ export interface TagHolder {
 
 export type TagKind = 'moment' | 'award';
 
+export type TagStatus = 'now' | 'scene' | 'phase2' | 'guests' | 'custom';
+
+/** One of the 100 tags UMe knows (GET /tag-catalogue). */
+export interface CatalogueEntry {
+  key: string;
+  name: string;
+  emoji: string;
+  kind: TagKind;
+  status: TagStatus;
+  description: string;
+  auto: boolean;
+  /** the event's tag, when the event already has this one */
+  tag_id: string | null;
+}
+
+export interface CatalogueGroup {
+  name: string;
+  tags: CatalogueEntry[];
+}
+
 export interface Tag {
   id: string;
   event_id: string;
@@ -141,6 +161,9 @@ export interface Tag {
   detector: string | null;
   auto: boolean;
   description: string | null;
+  /** now: UMe finds the photos; scene / phase2: guests tag them until UMe learns to; guests / custom: always by hand */
+  status: TagStatus;
+  group: string | null;
   photo_count: number;
   cover_photo_id: string | null;
   preview_photo_ids: string[];
@@ -326,8 +349,13 @@ export const api = {
   addGuest: (eventId: string, name: string) => request<Guest>(`/events/${eventId}/guests`, json('POST', { name })),
   tags: (eventId: string, me?: string | null) => request<Tag[]>(`/events/${eventId}/tags${q({ guest_id: me })}`),
   tag: (id: string, me?: string | null) => request<TagDetail>(`/tags/${id}${q({ guest_id: me })}`),
-  createTag: (eventId: string, body: { name: string; emoji?: string; kind: TagKind; guest_id?: string | null }) =>
-    request<TagDetail>(`/events/${eventId}/tags`, json('POST', body)),
+  createTag: (
+    eventId: string,
+    body: { name?: string; catalogue_key?: string; emoji?: string; kind?: TagKind; guest_id?: string | null; photo_id?: string },
+  ) => request<TagDetail>(`/events/${eventId}/tags`, json('POST', body)),
+  /** The tag catalogue, grouped; with an event, only the tags that suit it, each marked if the event has it. */
+  catalogue: (eventId?: string, all = false) =>
+    request<CatalogueGroup[]>(`/tag-catalogue${q({ event_id: eventId, all: all ? 'true' : undefined })}`),
   updateTag: (id: string, body: { name?: string; emoji?: string }) => request<Tag>(`/tags/${id}`, json('PATCH', body)),
   deleteTag: (id: string) => request<void>(`/tags/${id}`, { method: 'DELETE' }),
   tagPhoto: (tagId: string, photoId: string, me?: string | null, box?: number[] | null) =>

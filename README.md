@@ -70,9 +70,51 @@ can give an award to someone else.
 | 📸 Candid moments | moment | Smiling people not looking at the camera |
 | 🎈 Décor & details | moment | Good photos with no people in them |
 
-- **Custom tags.** Anyone can add a tag. If its name matches something UMe detects ("Cake cutting",
-  "Best smile", "Family photos"), UMe fills it straight away. Other tags ("Mehndi hands",
-  "Best dressed") are filled by guests from the photo screen.
+### The tag catalogue (100 tags)
+
+`backend/app/pipeline/catalogue.py` lists 100 tags in 10 groups (rituals, dance, emotions, people,
+candid, food, décor, style, awards, story of the day). Each has a status:
+
+| Status | Tags | How it is filled |
+|---|---|---|
+| `now` | 31 | UMe finds the photos itself. Created for every event whose type suits them |
+| `scene` | 57 | Needs an image-text model (planned). Guests tag photos by hand until then |
+| `phase2` | 11 | Needs to know who is who (Phase 2). Guests tag by hand until then |
+| `guests` | 1 | Always tagged by guests |
+
+The 21 automatic tags added with the catalogue:
+
+| Tag | Signal |
+|---|---|
+| 🕯️ Candle blowing | Pursed lips (face blendshapes) just above a cake |
+| 👫 Couple dance · 👯 Group dance | Two dancing poses side by side · three or more dancers |
+| 😂 Big laughs · 🤣 Loudest laugh (award) | Open jaw on a big smile |
+| 😮 Surprise | Open jaw and raised brows without a smile |
+| 🤩 Excitement | Arms up with a smile |
+| 🤪 Silly faces | Tongue out, puffed cheeks, a wink or a duck face, on a face turned to the camera |
+| 💑 Couple shots · Best couple (award) | Exactly two people close together, both looking at the camera |
+| 🤳 Selfies | UMe-camera front camera, or several big faces squeezed into the frame |
+| 🦘 Jumps and action | Both knees tucked with feet level |
+| 🐶 Pets · 📱 Phone moments | Dog or cat · a phone held near people |
+| 🍹 Drinks and mocktails | A glass or bottle held near a face, away from a meal |
+| 🪑 Table talk · 🍴 Table settings | Three or more smiling people at a table · a laid table with nobody in it |
+| 🏛️ Venue wide shots | Many small people, no close faces |
+| 🎨 Colour theme | The event's dress-code colour, when 40% or more of outfits share one hue |
+| 🌇 Golden hour · 🌙 Night moments | Warm light between 4 and 7 pm · a dark, good photo after 7 pm |
+
+The times come from EXIF or, for UMe-camera photos, the phone's local hour sent with the capture.
+
+- **Picking tags.** `GET /tag-catalogue?event_id=` lists the tags that suit the event, each marked
+  with `tag_id` if the event already has it (`all=true` lists all 100). `POST /events/{id}/tags`
+  with `catalogue_key` creates one, and `photo_id` tags that photo straight away. In the app,
+  *New tag* opens the catalogue with a search box, and a photo's *Add tag* lists the event's tags
+  and then the rest of the catalogue.
+- **Custom tags.** Anyone can also name their own tag. If its name matches something UMe detects
+  ("Cake cutting", "Biggest laugh", "Family photos"), UMe fills it straight away. Others
+  ("Mehndi hands") are filled by guests from the photo screen.
+- **Older events.** An event tagged before a new automatic tag existed gets it the next time its
+  tags are opened, filled from the photos it already has. A tag a guest deleted is not brought back.
+  The new face and scene signals (`scene` v2) are added the next time you tap **Find best photos**.
 - **Reactions.** ❤️ 😂 🔥 👏 😮 🙌 on an award, or on any tagged photo. Tap again to take it back.
 - **Reassigning awards.** UMe doesn't know *who* people are (that is Phase 2 face identification),
   so an award first points at "the person in this photo". A guest can put a name to them, or give

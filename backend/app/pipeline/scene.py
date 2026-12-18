@@ -23,7 +23,7 @@ import numpy as np
 
 from ..config import MODELS_DIR
 
-SCENE_VERSION = 1
+SCENE_VERSION = 2  # 2: face expressions, jumps, outfit colours, warmth
 _local = threading.local()
 _state: dict[str, bool] = {}
 
@@ -150,6 +150,13 @@ def dance_features(pts: np.ndarray, vis: np.ndarray, aspect: float) -> dict | No
         if ok[L_AN] and ok[R_AN]:
             lift = float(np.clip((abs(p[L_AN][1] - p[R_AN][1]) / T - 0.12) / 0.4, 0, 1))
         legs = max(max(bends, default=0.0), lift)
+    jump = 0.0
+    if all(ok[i] for i in (L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN)):
+        # both legs tucked at the same height: typical of a jump caught mid-air
+        tuck = min(float(np.clip((150 - _angle(p[h], p[k], p[a])) / 50, 0, 1))
+                   for h, k, a in ((L_HIP, L_KN, L_AN), (R_HIP, R_KN, R_AN)))
+        level = 1 - float(np.clip(abs(p[L_AN][1] - p[R_AN][1]) / (0.25 * T), 0, 1))
+        jump = tuck * level * (0.6 + 0.4 * arms_up)
 
     score = (0.32 * arms_up + 0.12 * both_up + 0.16 * arm_ext + 0.08 * elbow_up + 0.10 * asym
              + 0.12 * legs + 0.10 * lean)
@@ -157,7 +164,7 @@ def dance_features(pts: np.ndarray, vis: np.ndarray, aspect: float) -> dict | No
     if arms_up < 0.15 and arm_ext < 0.15 and legs < 0.3:
         score *= 0.4
     return {"dance": round(float(np.clip(score * 1.25, 0, 1)), 3), "arms_up": round(arms_up, 3),
-            "arm_extension": round(arm_ext, 3), "legs": round(legs, 3), "lean": round(lean, 3)}
+            "arm_extension": round(arm_ext, 3), "legs": round(legs, 3), "lean": round(lean, 3), "jump": round(jump, 3)}
 
 
 def _match_face(nose_xy, faces: list[dict]) -> int | None:
@@ -229,7 +236,38 @@ def detect_poses(bgr: np.ndarray, faces: list[dict], objects: list[dict] | None 
     return poses
 
 
+HUE_BINS = 12  # 30 degrees each; -1 = black, white or grey
+
+
+def outfit_colours(bgr: np.ndarray, objects: list[dict]) -> list[int]:
+    """Main colour of each person's clothes (the torso part of their box), as a hue bin."""
+    H, W = bgr.shape[:2]
+    out = []
+    for o in objects:
+        if o["label"] != "person" or o["score"] < 0.45 or o["box"][3] < 0.2:
+            continue
+        x, y, w, h = o["box"]
+        crop = bgr[int((y + 0.3 * h) * H):int((y + 0.7 * h) * H), int((x + 0.25 * w) * W):int((x + 0.75 * w) * W)]
+        if crop.size < 300:
+            continue
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV).reshape(-1, 3).astype(np.float32)
+        colourful = hsv[(hsv[:, 1] > 70) & (hsv[:, 2] > 50)]
+        if len(colourful) < 0.3 * len(hsv):
+            out.append(-1)
+            continue
+        hist = np.bincount((colourful[:, 0] * 2 / (360 / HUE_BINS)).astype(int) % HUE_BINS, minlength=HUE_BINS)
+        out.append(int(hist.argmax()))
+    return out
+
+
+def warmth(bgr: np.ndarray) -> float:
+    """-1 (blue light) to 1 (orange light), from the mean colour."""
+    b, g, r = (float(c) for c in cv2.mean(cv2.resize(bgr, (64, 64)))[:3])
+    return round(float(np.clip((r - b) / 128.0, -1, 1)), 3)
+
+
 def analyze_scene(bgr: np.ndarray, faces: list[dict]) -> dict:
-    """Objects and poses for one photo (analysis-size BGR image)."""
+    """Objects, poses, outfit colours and light warmth for one photo (analysis-size BGR image)."""
     objects = detect_objects(bgr)
-    return {"v": SCENE_VERSION, "objects": objects, "poses": detect_poses(bgr, faces, objects)}
+    return {"v": SCENE_VERSION, "objects": objects, "poses": detect_poses(bgr, faces, objects),
+            "outfits": outfit_colours(bgr, objects), "warmth": warmth(bgr)}

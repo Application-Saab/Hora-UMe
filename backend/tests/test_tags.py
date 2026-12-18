@@ -85,7 +85,8 @@ def test_detectors_pick_the_right_photos():
 def test_custom_tag_names_map_to_detectors():
     assert match_detector("Cake cutting", "moment") == "cake"
     assert match_detector("Best dancer", "award") == "best_dancer"
-    assert match_detector("Biggest laugh", "award") == "smile"
+    assert match_detector("Biggest laugh", "award") == "loudest_laugh"
+    assert match_detector("Brightest smile", "award") == "smile"
     assert match_detector("Family photos", "moment") == "group"
     assert match_detector("Mehndi hands", "moment") is None
 
@@ -212,3 +213,122 @@ def test_tags_reactions_and_reassigning():
     assert client.get(f"/tags/{tid}").json()["holder"]["photo_id"] is None
     assert client.delete(f"/events/{eid}").status_code == 204
     assert client.get(f"/tags/{tid}").status_code == 404
+
+
+# ------------------------------------------------------------------ catalogue tags (v2)
+def test_catalogue_has_100_tags_and_every_auto_tag_has_a_detector():
+    from app.pipeline.catalogue import CATALOGUE, GROUPS
+    from app.pipeline.tags import AWARD_SCORERS, DETECTORS, MOMENT_SCORERS
+
+    assert len(CATALOGUE) == 100 and len({e.key for e in CATALOGUE}) == 100
+    assert {e.group for e in CATALOGUE} == set(GROUPS)
+    auto = [e.key for e in CATALOGUE if e.auto]
+    assert len(auto) == 31 and set(auto) == set(DETECTORS)
+    special = {"best_photos", "colour_theme"}
+    assert set(auto) - special == set(MOMENT_SCORERS) | set(AWARD_SCORERS)
+
+
+def test_expression_and_scene_detectors():
+    laugh = {**FACE, "jaw_open": 0.7, "smile": 0.9}
+    surprise = {**FACE, "smile": 0.1, "jaw_open": 0.6, "brow_up": 0.7}
+    silly = {**FACE, "smile": 0.4, "tongue_out": 0.8}
+    blower = {**FACE, "y": 0.3, "smile": 0.1, "pucker": 0.8}
+    cake = {"label": "cake", "score": 0.8, "box": [0.38, 0.5, 0.2, 0.15]}
+    left = {**FACE, "x": 0.35, "smile": 0.8}
+    right = {**FACE, "x": 0.47, "smile": 0.8}
+    arms = {"box": [0.3, 0.1, 0.3, 0.8], "face": 0, "dance": 0.3, "arms_up": 0.9, "jump": 0.8}
+    photos = [
+        _tp("laugh", faces=[laugh]),
+        _tp("plain", faces=[{**FACE, "smile": 0.2}]),
+        _tp("surprise", faces=[surprise]),
+        _tp("silly", faces=[silly]),
+        _tp("candles", faces=[blower], objects=[cake]),
+        _tp("couple", faces=[left, right]),
+        _tp("jump", faces=[FACE], poses=[arms]),
+        _tp("dog", faces=[FACE], objects=[{"label": "dog", "score": 0.8, "box": [0.1, 0.6, 0.2, 0.2]}]),
+        _tp("selfie", faces=[{**FACE, "h": 0.3, "w": 0.22}], front_camera=True),
+        _tp("golden", faces=[FACE], hour=17, metrics={"brightness": 0.5, "scene": {"v": 2, "objects": [],
+                                                                                    "poses": [], "warmth": 0.3}}),
+        _tp("night", faces=[FACE], hour=22, metrics={"brightness": 0.3}),
+        _tp("noon_warm", faces=[FACE], hour=12, metrics={"brightness": 0.5, "scene": {"v": 2, "objects": [],
+                                                                                       "poses": [], "warmth": 0.3}}),
+    ]
+    hits = lambda key: [h.photo_id for h in run_detector(key, photos)[0]]  # noqa: E731
+    assert hits("laughs") == ["laugh"]
+    assert hits("surprise") == ["surprise"]
+    assert hits("silly") == ["silly"]
+    assert hits("candles") == ["candles"]
+    assert "couple" in hits("couples")
+    assert hits("jumps") == ["jump"]
+    assert "jump" in hits("excitement")
+    assert hits("pets") == ["dog"]
+    assert hits("selfies") == ["selfie"]
+    assert hits("golden_hour") == ["golden"]
+    assert hits("night") == ["night"]
+
+    _, holder = run_detector("loudest_laugh", photos)
+    assert holder.photo_id == "laugh"
+    _, pair = run_detector("best_couple", photos)
+    assert pair.photo_id == "couple" and pair.box[2] > FACE["w"]  # box covers both faces
+
+
+def test_colour_theme_needs_a_clear_dress_code():
+    from app.pipeline.tags import colour_theme
+
+    def outfits(pid, hues):
+        return _tp(pid, faces=[FACE], metrics={"scene": {"v": 2, "objects": [], "poses": [], "outfits": hues}})
+
+    themed = [outfits(f"t{i}", [3, 3, 3]) for i in range(5)] + [outfits("mixed", [3, 7, 9])]
+    hue, hits = colour_theme(themed)
+    assert hue == 3 and "mixed" not in [h.photo_id for h in hits] and len(hits) == 5
+    spread = [outfits(f"s{i}", [i % 12, (i + 4) % 12, (i + 8) % 12]) for i in range(8)]
+    assert colour_theme(spread) == (None, [])
+
+
+def test_catalogue_api_and_new_tags_reach_older_events():
+    eid = client.post("/events", json={"name": "Meera weds Kabir", "event_type": "wedding"}).json()["id"]
+    files = [("files", (f"IMG_{i}.jpg", jpeg(scene(900 + i)), "image/jpeg")) for i in range(4)]
+    assert client.post(f"/events/{eid}/photos", files=files).status_code == 201
+    client.post(f"/events/{eid}/process")
+    assert _wait_done(eid)["status"] == "done"
+
+    tags = {t["key"]: t for t in client.get(f"/events/{eid}/tags").json()}
+    assert "laughs" in tags and "candles" not in tags  # no candle blowing at a wedding
+    assert tags["laughs"]["status"] == "now" and tags["laughs"]["group"] == "Emotions"
+
+    groups = client.get("/tag-catalogue", params={"event_id": eid}).json()
+    entries = {e["key"]: e for g in groups for e in g["tags"]}
+    assert entries["varmala"]["status"] == "scene" and entries["varmala"]["tag_id"] is None
+    assert entries["laughs"]["tag_id"] == tags["laughs"]["id"]
+    assert "candles" not in entries
+    assert len({e["key"] for g in client.get("/tag-catalogue", params={"all": True}).json()
+                for e in g["tags"]}) == 100
+
+    # pick a hand-tagged tag from the catalogue and tag a photo with it at once
+    pid = client.get(f"/events/{eid}/photos").json()[0]["id"]
+    r = client.post(f"/events/{eid}/tags", json={"catalogue_key": "varmala", "photo_id": pid})
+    assert r.status_code == 201, r.text
+    t = r.json()
+    assert t["key"] == "varmala" and t["detector"] is None and t["status"] == "scene"
+    assert [p["photo_id"] for p in t["photos"]] == [pid] and t["photos"][0]["source"] == "manual"
+    assert client.post(f"/events/{eid}/tags", json={"catalogue_key": "varmala"}).status_code == 409
+    assert client.post(f"/events/{eid}/tags", json={"catalogue_key": "nope"}).status_code == 404
+
+    # a deleted automatic tag is not brought back
+    client.delete(f"/tags/{tags['laughs']['id']}")
+    assert "laughs" not in {t["key"] for t in client.get(f"/events/{eid}/tags").json()}
+
+    # an event tagged by the first version (10 tags) gets the new automatic tags, once
+    db = SessionLocal()
+    try:
+        ev = db.get(Event, eid)
+        from app.models import Tag
+        for t in db.query(Tag).filter(Tag.event_id == eid).all():
+            if t.key not in tagging.LEGACY_DEFAULTS:
+                db.delete(t)
+        ev.seeded_keys = None
+        db.commit()
+    finally:
+        db.close()
+    keys = {t["key"] for t in client.get(f"/events/{eid}/tags").json()}
+    assert {"laughs", "surprise", "couples", "golden_hour"} <= keys
